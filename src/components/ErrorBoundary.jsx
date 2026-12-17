@@ -12,11 +12,38 @@ export class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
+    // Explicit signal used by ServerStatusContext to know the page is stuck
+    // on the fallback (innerText can miss it in edge cases like hidden or
+    // custom fallbacks) and must reload once the server is back.
+    window.__luxorBoundaryError = true;
     console.error("ErrorBoundary caught an error:", error, errorInfo);
   }
 
+  componentDidUpdate(prevProps) {
+    // Route reset: this boundary is mounted once above <Routes>, so without
+    // this a tripped boundary stays latched across SPA navigation — the URL
+    // changes but the error screen follows the user to every page. When the
+    // resetKeys (the current pathname, passed from App) change, clear the
+    // error state so the new page gets a fresh render attempt. Staying on
+    // the SAME page keeps the latch, where Try Again's full reload (fresh
+    // code + fresh chunk fetch) is the correct recovery.
+    const prevKeys = prevProps.resetKeys || [];
+    const nextKeys = this.props.resetKeys || [];
+    const keysChanged =
+      prevKeys.length !== nextKeys.length ||
+      prevKeys.some((k, i) => k !== nextKeys[i]);
+    if (this.state.hasError && keysChanged) {
+      window.__luxorBoundaryError = false;
+      this.setState({ hasError: false, error: null });
+    }
+  }
+
   handleReset = () => {
-    this.setState({ hasError: false, error: null });
+    // A remount alone can loop on the same crash (stale in-memory state);
+    // a full reload re-fetches fresh code+data — this is also what recovers
+    // the page when the server comes back after an outage.
+    window.__luxorBoundaryError = false;
+    window.location.reload();
   };
 
   render() {
@@ -31,10 +58,10 @@ export class ErrorBoundary extends React.Component {
             <AlertTriangle className="w-6 h-6" />
           </div>
           <h3 className="text-base font-bold text-gray-900 mb-1">
-            {this.props.title || "Something went wrong in this section"}
+            {this.props.title || "This section couldn't load right now"}
           </h3>
           <p className="text-sm text-gray-600 mb-4 max-w-md mx-auto">
-            {this.state.error?.message || "An unexpected error occurred while rendering this component."}
+            Something went wrong on our end. Please try again in a moment — if it keeps happening, please contact us and we&apos;ll sort it out.
           </p>
           <button
             onClick={this.handleReset}

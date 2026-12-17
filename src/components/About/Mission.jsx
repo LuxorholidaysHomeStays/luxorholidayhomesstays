@@ -1,17 +1,7 @@
-import React, { useEffect } from 'react';
-import AOS from 'aos';
-import 'aos/dist/aos.css';
+import React from 'react';
 import { Compass, Eye, CheckCircle2, Quote } from 'lucide-react';
 
 const Mission = () => {
-  useEffect(() => {
-    AOS.init({
-      duration: 600,
-      once: true,
-      disable: 'mobile'
-    });
-  }, []);
-
   const missionPoints = [
     "Creating unparalleled guest experiences with bespoke care",
     "Offering meticulously curated, premium luxury accommodations",
@@ -22,7 +12,7 @@ const Mission = () => {
     <section className="py-16 sm:py-20 md:py-24 bg-white text-gray-900 relative">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         {/* Section Heading */}
-        <div className="text-center mb-12 sm:mb-16" data-aos="fade-down">
+        <div className="text-center mb-12 sm:mb-16">
           <span className="text-xs sm:text-sm font-semibold text-[#B58E3E] tracking-widest uppercase mb-2 block">
             Our Purpose
           </span>
@@ -41,7 +31,6 @@ const Mission = () => {
           {/* Mission Card */}
           <div
             className="rounded-2xl sm:rounded-3xl border border-[#C4A454]/30 bg-gradient-to-b from-[#FCFAF6] to-white p-6 sm:p-8 md:p-10 flex flex-col justify-between transition-colors duration-300 hover:border-[#C4A454]/60"
-            data-aos="fade-right"
           >
             <div>
               <div className="flex items-center gap-4 mb-6">
@@ -81,7 +70,6 @@ const Mission = () => {
           {/* Vision Card */}
           <div
             className="rounded-2xl sm:rounded-3xl border border-[#C4A454]/30 bg-gradient-to-b from-[#FCFAF6] to-white p-6 sm:p-8 md:p-10 flex flex-col justify-between transition-colors duration-300 hover:border-[#C4A454]/60"
-            data-aos="fade-left"
           >
             <div>
               <div className="flex items-center gap-4 mb-6">
@@ -104,7 +92,7 @@ const Mission = () => {
                 and dedication to creating meaningful connections between travelers and destinations.
               </p>
 
-              <div className="bg-white border-l-3 border-[#C4A454] rounded-r-2xl p-5 sm:p-6 border border-gray-100">
+              <div className="bg-white border-l-4 border-[#C4A454] rounded-r-2xl p-5 sm:p-6 border border-gray-100">
                 <Quote className="w-6 h-6 text-[#C4A454]/40 mb-2" />
                 <p className="italic text-gray-700 text-sm sm:text-base leading-relaxed">
                   "We envision a world where luxury travel is not just about lavish amenities,

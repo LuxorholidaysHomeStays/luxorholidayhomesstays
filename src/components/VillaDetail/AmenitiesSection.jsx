@@ -31,28 +31,6 @@ import {
 } from "lucide-react"
 import { fetchVillaAmenities } from "../../utils/amenitiesApi"
 
-// Standard amenities list fallback for villas
-const standardAmenities = [
-  "Air Conditioning",
-  "Wi-Fi",
-  "Television",
-  "Free Parking",
-  "Swimming Pool",
-  "Power Backup",
-  "King / Queen Beds",
-  "Kitchen & Dining",
-  "Private Pool",
-  "Refrigerator",
-  "Microwave",
-  "Oven",
-  "Baby Crib",
-  "Shampoo",
-  "Room Dark Shades",
-  "Hanger",
-  "Essentials",
-  "Towel",
-]
-
 // Icon mapping dictionary
 const amenityIcons = {
   "Private Pool": Waves,
@@ -136,8 +114,8 @@ export default function AmenitiesSection({ amenities = [], villaName }) {
         } else {
           setBackendAmenities([])
         }
-      } catch (err) {
-        console.error(`[AMENITIES] Error loading amenities for ${villaName}:`, err)
+      } catch {
+        // Falls back to the villa's own amenities column (or the empty state).
         setBackendAmenities([])
       } finally {
         setLoading(false)
@@ -155,7 +133,8 @@ export default function AmenitiesSection({ amenities = [], villaName }) {
     if (Array.isArray(amenities) && amenities.length > 0) {
       return amenities
     }
-    return standardAmenities
+    // No fabricated fallback list: empty means honestly empty (message below).
+    return []
   }
 
   const amenitiesList = getAmenitiesList()
@@ -173,7 +152,9 @@ export default function AmenitiesSection({ amenities = [], villaName }) {
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-y-4 gap-x-6">
+      {/* On phones the amenities wrap as chips: one item per row would make the
+          section very long. From sm up they become a classic icon grid. */}
+      <div className="flex flex-wrap gap-2 sm:grid sm:grid-cols-2 md:grid-cols-3 sm:gap-y-4 sm:gap-x-6">
         {visibleAmenities.map((amenity, idx) => {
           // The backend `amenities` column is raw JSONB, so an entry can be a plain
           // string, an object carrying a `name`, or null/undefined. Rendering an
@@ -183,15 +164,19 @@ export default function AmenitiesSection({ amenities = [], villaName }) {
           label = String(label)
           const IconComponent = getAmenityIcon(label)
           return (
-            <div key={`${label}-${idx}`} className="flex items-center gap-3.5 group">
-              <div className="w-10 h-10 rounded-full bg-[#FAF5E6] border border-[#F2E5BA]/60 flex items-center justify-center text-[#D4AF37] flex-shrink-0 transition-transform group-hover:scale-105">
-                <IconComponent className="w-5 h-5" />
+            <div key={`${label}-${idx}`} className="flex items-center gap-2 sm:gap-3.5 group rounded-full border border-[#F2E5BA]/60 bg-[#FAF5E6]/60 py-1.5 pl-1.5 pr-3 sm:rounded-none sm:border-0 sm:bg-transparent sm:py-0 sm:pl-0 sm:pr-0">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-[#FAF5E6] border border-[#F2E5BA]/60 flex items-center justify-center text-[#D4AF37] flex-shrink-0 transition-transform group-hover:scale-105">
+                <IconComponent className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
-              <span className="text-sm sm:text-base text-gray-800 font-medium leading-tight">{label}</span>
+              <span className="text-xs sm:text-sm md:text-base text-gray-800 font-medium leading-tight">{label}</span>
             </div>
           )
         })}
       </div>
+
+      {!loading && amenitiesList.length === 0 && (
+        <p className="text-sm text-gray-500">Amenity details will be added soon. Please contact us for specifics.</p>
+      )}
 
       {amenitiesList.length > 9 && (
         <button

@@ -1,8 +1,10 @@
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef, useMemo } from "react"
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
-import { applyIOSViewportFix, cleanupIOSViewportFix } from "./ios-viewport-fix"
-import { isWeekendDay, addMonths } from "../../utils/date"
+
+import { isWeekendDay, addMonths , parseDay } from "../../utils/date"
+import { fetchVillaOffers, lowestOfferAmountForDate } from "../../utils/offersApi"
+import { useServerRecovery } from "../../context/ServerStatusContext"
 
 // Fix the price formatting function to avoid adding "+" to the price
 const formatPrice = (price) => {
@@ -14,8 +16,8 @@ const formatPrice = (price) => {
 
 // Fallback price mapping if backend data isn't available
 const villaFallbackPrices = {
-  "Amrith Palace": { weekday: 45000, weekend: 65000 },
-  "Ram Water Villa": { weekday: 30000, weekend: 45000 },
+  "Amrith Palace": { weekday: 45000, weekend: 67500 },
+  "Ram Water Villa": { weekday: 32000, weekend: 42000 },
   "East Coast Villa": { weekday: 15000, weekend: 25000 },
   "Lavish Villa I": { weekday: 18000, weekend: 25000 },
   "Lavish Villa II": { weekday: 18000, weekend: 25000 },
@@ -35,6 +37,7 @@ export default function UnifiedCalendar({
   onDateSelect,
   villa,
   blockedDates = [],
+  villaOffers: villaOffersProp,
   isModal = true,
   selectedPackage = "standard_full"
 }) {
@@ -46,8 +49,36 @@ export default function UnifiedCalendar({
     return new Date(now.getFullYear(), now.getMonth(), 1)
   })
   const [selectionMode, setSelectionMode] = useState("checkin")
+  const [calendarMessage, setCalendarMessage] = useState("")
   const [tempCheckIn, setTempCheckIn] = useState(checkInDate)
   const [tempCheckOut, setTempCheckOut] = useState(checkOutDate)
+
+  // 5-minute booking holds ("lock" entries) expire on the server. Drop them
+  // from the calendar the moment their expiresAt passes — no reload needed —
+  // and schedule a re-render for the next expiry so dates become selectable
+  // again automatically.
+  const [nowTick, setNowTick] = useState(() => Date.now())
+  const activeBlockedDates = useMemo(() => {
+    const now = nowTick
+    return (blockedDates || []).filter((b) => {
+      if (b?.type === "lock") {
+        const exp = Date.parse(b.expiresAt || "")
+        return Number.isNaN(exp) ? true : exp > now
+      }
+      return true
+    })
+  }, [blockedDates, nowTick])
+  useEffect(() => {
+    const nextExpiry = (blockedDates || [])
+      .filter((b) => b?.type === "lock")
+      .map((b) => Date.parse(b.expiresAt || ""))
+      .filter((t) => Number.isFinite(t) && t > Date.now())
+      .sort((a, b) => a - b)[0]
+    if (!nextExpiry) return
+    const delay = Math.max(250, nextExpiry - Date.now() + 250)
+    const timer = setTimeout(() => setNowTick(Date.now()), delay)
+    return () => clearTimeout(timer)
+  }, [blockedDates, nowTick])
 
   // Sync temp dates when props change
   useEffect(() => {
@@ -55,7 +86,35 @@ export default function UnifiedCalendar({
     setTempCheckOut(checkOutDate)
   }, [checkInDate, checkOutDate])
 
-  const getPriceForDate = (date) => {
+  useEffect(() => {
+    if (isVisible) setCalendarMessage("")
+  }, [isVisible])
+
+  // Active offers for this villa (final per-night prices). The booking form
+  // normally passes them in (already loaded once per page); only fetch when
+  // rendered standalone.
+  const hasOffersProp = Array.isArray(villaOffersProp)
+  const [fetchedOffers, setFetchedOffers] = useState([])
+  const offersReloadRef = useRef(null)
+  useEffect(() => {
+    if (hasOffersProp) return
+    let cancelled = false
+    if (!villa?.name) return
+    const loadOffers = () => {
+      fetchVillaOffers(villa.name).then((res) => {
+        if (!cancelled) setFetchedOffers(res.offers || [])
+      })
+    }
+    offersReloadRef.current = loadOffers
+    loadOffers()
+    return () => { cancelled = true; offersReloadRef.current = null }
+  }, [villa?.name, hasOffersProp])
+  useServerRecovery(() => { offersReloadRef.current?.() })
+  const villaOffers = hasOffersProp ? villaOffersProp : fetchedOffers
+
+  const isPromoPackage = ["midweek_couple_regular", "midweek_couple_horizon", "midweek_family"].includes(selectedPackage)
+
+  const getBasePriceForDate = (date) => {
     const isWeekend = isWeekendDay(date);
 
     if ((villa?.name || "").trim().toLowerCase() === "opal villa") {
@@ -98,6 +157,22 @@ export default function UnifiedCalendar({
     return basePrice > 0 ? basePrice : getFallbackPrice();
   };
 
+  // Lowest offer amount covering this date (final nightly price), or 0.
+  // Promo packages are exempt from offers on the backend, so skip them here.
+  const getOfferPriceForDate = (date) => {
+    if (isPromoPackage || !villa?.name || villaOffers.length === 0) return 0
+    const y = date.getFullYear()
+    const m = String(date.getMonth() + 1).padStart(2, "0")
+    const d = String(date.getDate()).padStart(2, "0")
+    return lowestOfferAmountForDate(villaOffers, villa.name, `${y}-${m}-${d}`)
+  }
+
+  const getPriceForDate = (date) => {
+    const base = getBasePriceForDate(date)
+    const offer = getOfferPriceForDate(date)
+    return offer > 0 && offer < base ? offer : base
+  }
+
   useEffect(() => {
     if (checkInDate && !checkOutDate) {
       setSelectionMode("checkout")
@@ -115,12 +190,12 @@ export default function UnifiedCalendar({
 
   // Helper function to check if a date is blocked and return the block type
   const getDateBlockInfo = (date) => {
-    if (!blockedDates || blockedDates.length === 0) return { isBlocked: false, type: null, reason: null };
+    if (!activeBlockedDates || activeBlockedDates.length === 0) return { isBlocked: false, type: null, reason: null };
 
     const currentDate = new Date(date)
     currentDate.setHours(0, 0, 0, 0) // Normalize time part for comparison
 
-    const blockInfo = blockedDates.find((blockedRange) => {
+    const blockInfo = activeBlockedDates.find((blockedRange) => {
       // Handle potential date format issues
       const checkIn = new Date(blockedRange.checkIn)
       checkIn.setHours(0, 0, 0, 0)
@@ -136,8 +211,9 @@ export default function UnifiedCalendar({
     if (blockInfo) {
       return {
         isBlocked: true,
-        type: blockInfo.type || 'booking', // 'booking' or 'blocked'
+        type: blockInfo.type || 'booking', // 'booking', 'blocked' or 'lock'
         reason: blockInfo.reason || null,
+        expiresAt: blockInfo.expiresAt || null,
         category: blockInfo.category || null
       }
     }
@@ -173,7 +249,7 @@ export default function UnifiedCalendar({
     const start = new Date(startDate)
     const end = new Date(endDate)
 
-    return blockedDates.some((blockedRange) => {
+    return activeBlockedDates.some((blockedRange) => {
       const blockedStart = new Date(blockedRange.checkIn)
       const blockedEnd = new Date(blockedRange.checkOut)
 
@@ -189,15 +265,40 @@ export default function UnifiedCalendar({
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
-    // Prevent selection of past dates or blocked dates
-    if (date < today || isDateBlocked(date)) return
+    // Past dates cannot be selected.
+    if (date < today) return
+
+    // Blocked (booked / admin-blocked / held) and package-restricted dates
+    // are not selectable — explain why instead of failing silently.
+    if (isDateBlocked(date)) {
+      const info = getDateBlockInfo(date)
+      if (info.isBlocked) {
+        if (info.type === "lock") {
+          setCalendarMessage("That date is temporarily on hold right now. Please choose different dates or try again in a few minutes.")
+        } else if (info.type === "blocked") {
+          setCalendarMessage(info.reason
+            ? `That date is unavailable (${info.reason}). Please choose another date.`
+            : "That date is unavailable. Please choose another date.")
+        } else {
+          setCalendarMessage("That date is already booked. Please choose another date.")
+        }
+      } else {
+        setCalendarMessage("That date isn't available for the selected package. Please choose another date.")
+      }
+      return
+    }
+    setCalendarMessage("")
 
     if (selectionMode === "checkin") {
       setTempCheckIn(dateStr)
       setTempCheckOut("")
       setSelectionMode("checkout")
     } else {
-      if (tempCheckIn && dateStr <= tempCheckIn) {
+      if (tempCheckIn && dateStr === tempCheckIn) {
+        setCalendarMessage("Please choose a check-out date after your check-in date.")
+        return
+      }
+      if (tempCheckIn && dateStr < tempCheckIn) {
         setTempCheckOut(tempCheckIn)
         setTempCheckIn(dateStr)
       } else {
@@ -211,7 +312,10 @@ export default function UnifiedCalendar({
       if ((villa?.name || "").trim().toLowerCase() === "opal villa") {
         const nights = (new Date(`${finalCheckOut}T00:00:00`) - new Date(`${finalCheckIn}T00:00:00`)) / 86400000
         const minNights = selectedPackage === "midweek_family" ? 3 : 2
-        if (nights < minNights) return
+        if (nights < minNights) {
+          setCalendarMessage(`This package requires a minimum stay of ${minNights} nights.`)
+          return
+        }
 
         // Verify that every night in the range is valid for the package
         const checkStart = new Date(`${finalCheckIn}T00:00:00`)
@@ -219,14 +323,29 @@ export default function UnifiedCalendar({
         for (let d = new Date(checkStart); d < checkEnd; d.setDate(d.getDate() + 1)) {
           const day = d.getDay()
           if (selectedPackage === "midweek_couple_regular" || selectedPackage === "midweek_couple_horizon") {
-            if (day === 5 || day === 6 || day === 0) return // cannot include Friday, Saturday, Sunday night
+            if (day === 5 || day === 6 || day === 0) {
+              setCalendarMessage("Midweek Couple's Retreat stays run Monday to Thursday nights only — Friday to Sunday nights aren't included.")
+              return
+            }
           } else if (selectedPackage === "midweek_family") {
-            if (day === 5 || day === 6) return // cannot include Friday or Saturday night
+            if (day === 5 || day === 6) {
+              setCalendarMessage("Midweek Family Stay runs Sunday to Thursday nights — Friday and Saturday nights aren't included.")
+              return
+            }
           }
         }
       }
 
       if (doesRangeOverlapBlocked(finalCheckIn, finalCheckOut)) {
+        const selStart = new Date(finalCheckIn)
+        const selEnd = new Date(finalCheckOut)
+        const overlapsLock = activeBlockedDates.some((b) => {
+          if (b.type !== "lock") return false
+          return selStart < new Date(b.checkOut) && new Date(b.checkIn) < selEnd
+        })
+        setCalendarMessage(overlapsLock
+          ? "Those dates are temporarily on hold right now. Please choose different dates or try again in a few minutes."
+          : "Those dates include days that are already booked. Please choose another range.")
         // Reset selection if range overlaps with blocked dates
         setTempCheckIn("")
         setTempCheckOut("")
@@ -297,10 +416,12 @@ export default function UnifiedCalendar({
             const isInRange = tempCheckIn && tempCheckOut && dateStr >= tempCheckIn && dateStr <= tempCheckOut
 
             let price = 0
+            const offerPrice = getOfferPriceForDate(date)
+            const basePrice = getBasePriceForDate(date)
+            const hasOfferPrice = offerPrice > 0 && offerPrice < basePrice
             try {
               price = getPriceForDate(date)
-            } catch (error) {
-              console.error("Error getting price for date:", error, "Villa:", villa)
+            } catch {
               price = 0 // Show 0 if there's an error - makes it obvious there's an issue
             }
 
@@ -328,6 +449,8 @@ export default function UnifiedCalendar({
                 return "bg-red-100 text-red-600 cursor-not-allowed border-red-200";
               } else if (blockType === 'blocked') {
                 return "bg-orange-100 text-orange-600 cursor-not-allowed border-orange-200";
+              } else if (blockType === 'lock') {
+                return "bg-amber-100 text-amber-700 cursor-not-allowed border-amber-300";
               }
               return "bg-gray-200 text-gray-500 cursor-not-allowed border-gray-300";
             };
@@ -356,15 +479,22 @@ export default function UnifiedCalendar({
                                 : "hover:bg-gray-50 hover:border-gray-300 border-transparent hover:scale-105 cursor-pointer"
                   }
                 `}
-                onClick={() => !isPackageRestricted && handleDateClick(date)}
+                onClick={() => handleDateClick(date)}
+                tabIndex={isPast || isBlocked || isPackageRestricted ? -1 : 0}
+                role="button"
+                aria-disabled={isPast || isBlocked || isPackageRestricted}
+                aria-label={`${date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })}${isPast ? " (past date)" : isBlocked ? (blockType === "booking" ? " (already booked)" : blockType === "lock" ? " (temporarily on hold)" : " (blocked)") : isPackageRestricted ? " (not available for this package)" : isCheckIn ? " (check-in selected)" : isCheckOut ? " (check-out selected)" : ""}`}
+                onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && !isPast && !isBlocked && !isPackageRestricted) { e.preventDefault(); handleDateClick(date) } }}
                 title={
                   isPackageRestricted
                     ? (selectedPackage === "midweek_family" 
                         ? "Not available for Midweek Family Stay (Sun-Thu nights only)" 
                         : "Not available for Midweek Couple's Retreat (Mon-Thu nights only)")
                     : !isPast && isBlocked
-                      ? (blockType === 'booking' ? "Already booked" : `Blocked: ${blockInfo.reason || 'Not available'}`)
-                      : undefined
+                      ? (blockType === 'booking' ? "Already booked" : blockType === 'lock' ? "Temporarily on hold — reserved for a few minutes" : `Blocked: ${blockInfo.reason || 'Not available'}`)
+                      : hasOfferPrice
+                        ? `Offer price ₹${offerPrice.toLocaleString("en-IN")}/night (was ₹${basePrice.toLocaleString("en-IN")})`
+                        : undefined
                 }
               >
                 <div className={`text-sm font-medium ${isPackageRestricted ? "line-through text-gray-400" : ""}`}>
@@ -372,8 +502,13 @@ export default function UnifiedCalendar({
                 </div>
                 {isCurrentMonth && !isPast && !isBlocked && (
                   <div className={`text-xs mt-1 ${isCheckIn || isCheckOut ? "text-white" : isPackageRestricted ? "text-gray-400/70" : "text-gray-600"}`}>
-                    <span className={`${!isPackageRestricted && (date.getDay() === 0 || date.getDay() === 6) && !isCheckIn && !isCheckOut ? "text-yellow-700 font-medium" : ""}`}>
-                      {formatPrice(getPriceForDate(date))}
+                    {hasOfferPrice && (
+                      <span className={`block text-[8px] leading-none line-through ${isCheckIn || isCheckOut ? "text-white/70" : "text-gray-400"}`}>
+                        {formatPrice(basePrice)}
+                      </span>
+                    )}
+                    <span className={`${hasOfferPrice && !isCheckIn && !isCheckOut ? "text-green-600 font-bold" : !isPackageRestricted && (date.getDay() === 0 || date.getDay() === 6) && !isCheckIn && !isCheckOut ? "text-yellow-700 font-medium" : ""}`}>
+                      {formatPrice(price)}
                     </span>
                     {!isPackageRestricted && (date.getDay() === 0 || date.getDay() === 6) && (
                       <span className={`text-[8px] ml-0.5 ${isCheckIn || isCheckOut ? "text-white/80" : "text-yellow-600"} font-semibold`}>
@@ -390,6 +525,9 @@ export default function UnifiedCalendar({
                         <div className="w-6 h-0.5 bg-red-500 rotate-45 z-10"></div>
                         <div className="w-6 h-0.5 bg-red-500 -rotate-45 absolute z-10"></div>
                       </>
+                    ) : blockType === 'lock' ? (
+                      // Amber "HOLD" marker for temporary 5-minute booking holds
+                      <span className="text-[9px] font-bold tracking-wide text-amber-700 z-10">HOLD</span>
                     ) : (
                       // Orange prohibition sign for admin blocks
                       <>
@@ -444,6 +582,11 @@ export default function UnifiedCalendar({
   // Early return if modal and not visible
   if (isModal && !isVisible) return null;
 
+  const nowMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+  const monthsAhead = (currentMonth.getFullYear() - nowMonth.getFullYear()) * 12 + (currentMonth.getMonth() - nowMonth.getMonth())
+  const prevDisabled = monthsAhead <= 0
+  const nextDisabled = monthsAhead >= 24
+
   const isOpalVilla = (villa?.name || "").trim().toLowerCase() === "opal villa"
   const isMidweekPackage = isOpalVilla && (selectedPackage.startsWith("midweek_"))
 
@@ -466,7 +609,7 @@ export default function UnifiedCalendar({
                     ? `Choose check-in date (${selectedPackage === "midweek_family" ? "Sun to Wed" : "Mon to Wed"})`
                     : "Choose your check-in date")
                 : tempCheckIn
-                  ? `Check-in: ${new Date(tempCheckIn).toLocaleDateString("en-US", { month: "short", day: "numeric" })} • Now select check-out`
+                  ? `Check-in: ${parseDay(tempCheckIn).toLocaleDateString("en-US", { month: "short", day: "numeric" })} • Now select check-out`
                   : "Choose your check-out date"}
             </p>
           </div>
@@ -487,8 +630,10 @@ export default function UnifiedCalendar({
       <div className="flex items-center justify-between p-4 border-b border-gray-100">
         <button
           type="button"
+          aria-label="Previous month"
           onClick={() => navigateMonth("prev")}
-          className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gradient-to-r hover:from-[#D4AF37] hover:to-[#BFA181] hover:text-white flex items-center justify-center transition-all hover:scale-110 cursor-pointer"
+          disabled={prevDisabled}
+          className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gradient-to-r hover:from-[#D4AF37] hover:to-[#BFA181] hover:text-white flex items-center justify-center transition-all hover:scale-110 cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
@@ -530,6 +675,10 @@ export default function UnifiedCalendar({
             </div>
             <span>Blocked</span>
           </div>
+          <div className="flex items-center gap-1 text-xs mr-1">
+            <div className="w-3 h-3 bg-amber-100 border border-amber-300 rounded" />
+            <span>On hold</span>
+          </div>
           <div className="flex items-center gap-1 text-xs">
             <span className="text-yellow-700 font-medium text-xs">₹</span>
             <span className="text-[8px] text-yellow-600 font-semibold">★</span>
@@ -539,8 +688,10 @@ export default function UnifiedCalendar({
 
         <button
           type="button"
+          aria-label="Next month"
           onClick={() => navigateMonth("next")}
-          className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gradient-to-r hover:from-[#D4AF37] hover:to-[#BFA181] hover:text-white flex items-center justify-center transition-all hover:scale-110 cursor-pointer"
+          disabled={nextDisabled}
+          className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gradient-to-r hover:from-[#D4AF37] hover:to-[#BFA181] hover:text-white flex items-center justify-center transition-all hover:scale-110 cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
@@ -555,6 +706,10 @@ export default function UnifiedCalendar({
 
       <div className="p-2 pt-1 border-t border-gray-200 bg-gray-50">
         <div className="flex flex-col items-center">
+          {calendarMessage && (
+            <p className="text-xs sm:text-sm text-red-600 font-medium mb-2 text-center" role="alert">{calendarMessage}</p>
+          )}
+
           {/* Selection display */}
           <div className="text-sm text-gray-700 w-full text-center mb-1">
             {tempCheckIn && tempCheckOut && (
@@ -563,8 +718,8 @@ export default function UnifiedCalendar({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                 </svg>
                 <span className="font-medium">
-                  {new Date(tempCheckIn).toLocaleDateString("en-US", { month: "short", day: "numeric" })} -{" "}
-                  {new Date(tempCheckOut).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                  {parseDay(tempCheckIn).toLocaleDateString("en-US", { month: "short", day: "numeric" })} -{" "}
+                  {parseDay(tempCheckOut).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                 </span>
               </div>
             )}
@@ -641,6 +796,9 @@ export default function UnifiedCalendar({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Select your dates"
       className="fixed inset-0 bg-black/60 flex items-center justify-center z-[9999]"
       style={{
         position: "fixed",

@@ -4,23 +4,27 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 
 const ProtectedRoute = ({ children }) => {
-  const { loading, isAuthenticated, isAdmin, authToken } = useAuth();
+  const { loading, isAuthenticated, isAdmin, authToken, loggingOutRef } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
   useEffect(() => {
     if (loading) return;
+    // An intentional logout drives its own navigation (Navbar -> /home); do
+    // not race it with a redirect to /sign-in.
+    if (loggingOutRef?.current) return;
 
     if (!isAuthenticated || !authToken) {
       // Store the current path for redirection after login
-      localStorage.setItem("authRedirectUrl", location.pathname);
-      navigate("/sign-in", { state: { from: location.pathname } });
+      const returnTo = location.pathname + location.search;
+      localStorage.setItem("authRedirectUrl", returnTo);
+      navigate("/sign-in", { state: { from: returnTo }, replace: true });
     } else if (!isAdmin) {
       // Admin status comes from the server profile response, not from a list of
       // email addresses compiled into the bundle.
       navigate("/");
     }
-  }, [loading, isAuthenticated, authToken, isAdmin, navigate, location.pathname]);
+  }, [loading, isAuthenticated, authToken, isAdmin, navigate, location.pathname, location.search, loggingOutRef]);
 
   // Show loading spinner until the session is resolved, and never render the
   // admin tree before a token exists.

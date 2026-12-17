@@ -41,9 +41,11 @@ export default defineConfig({
   },
   server: {
     port: 5174,
+    host: true,
+    allowedHosts: true,
     open: true,
     headers: {
-      "Cache-Control": "public, max-age=31536000, immutable",
+      'Cache-Control': 'no-store',
     },
     proxy: {
       '/api': {
@@ -53,8 +55,13 @@ export default defineConfig({
       },
     },
   },
+  preview: {
+    port: 4174,
+    host: true,
+    allowedHosts: true,
+  },
   resolve: {
-    dedupe: ['react', 'react-dom', 'react-datepicker', '@floating-ui/react'],
+    dedupe: ['react', 'react-dom', 'react-router-dom', 'react-datepicker', '@floating-ui/react'],
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },

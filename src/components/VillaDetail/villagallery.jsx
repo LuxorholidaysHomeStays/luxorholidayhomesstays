@@ -1,9 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import { ChevronLeft, ChevronRight, Grid3X3, X, Maximize2 } from "lucide-react"
+import { storageThumbUrl } from "../../utils/villaImageUtils"
 
 // Helper to resolve optimized thumbnail URL if available
 const getOptimizedThumbnail = (imgSrc) => {
   if (!imgSrc || typeof imgSrc !== "string") return imgSrc || "/placeholder.svg"
+  // Supabase objects have real /thumb/ variants — use them directly instead
+  // of fabricating legacy /optimized/ paths that 404.
+  if (imgSrc.includes("/storage/v1/object/public/villa-images/")) {
+    return storageThumbUrl(imgSrc)
+  }
   if (imgSrc.includes("-thumbnail.webp") || imgSrc.startsWith("data:") || imgSrc.startsWith("blob:")) {
     return imgSrc
   }
@@ -73,6 +79,12 @@ export default function VillaGallery({ villa }) {
   const thumbnailStripRef = useRef(null)
 
   const images = villa?.images && villa.images.length > 0 ? villa.images : ["/placeholder.svg"]
+
+  // Keep indexes valid when navigating between villas with fewer photos.
+  useEffect(() => {
+    if (currentImageIndex >= images.length) setCurrentImageIndex(0)
+    if (modalImageIndex >= images.length) setModalImageIndex(0)
+  }, [images.length, currentImageIndex, modalImageIndex])
 
   const nextImage = (e) => {
     if (e) e.stopPropagation()
@@ -171,6 +183,15 @@ export default function VillaGallery({ villa }) {
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 h-[320px] sm:h-[400px] lg:h-[480px] rounded-2xl overflow-hidden border border-gray-200 bg-gray-100">
         {/* Hero Image */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-label={`Open photo gallery (${currentImageIndex + 1} of ${images.length})`}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault()
+              openModal(currentImageIndex)
+            }
+          }}
           className="lg:col-span-2 relative group cursor-pointer overflow-hidden bg-gray-900"
           onClick={() => openModal(currentImageIndex)}
         >
@@ -178,6 +199,11 @@ export default function VillaGallery({ villa }) {
             src={encodeURI(images[currentImageIndex] || images[0])}
             alt={villa?.name || "Villa"}
             className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+            onError={(e) => {
+              if (e.currentTarget.dataset.fbk) return
+              e.currentTarget.dataset.fbk = "1"
+              e.currentTarget.src = "/placeholder.svg"
+            }}
           />
 
           {/* Expand Hint on Hover */}
@@ -219,8 +245,8 @@ export default function VillaGallery({ villa }) {
 
         {/* Thumbnail Grid (Desktop / Tablet) */}
         <div className="hidden lg:grid col-span-2 grid-cols-2 gap-3">
-          {images.slice(1, 5).map((image, index) => {
-            const actualIndex = index + 1
+          {Array.from({ length: Math.min(4, Math.max(0, images.length - 1)) }, (_, k) => (currentImageIndex + 1 + k) % images.length).map((actualIndex, index) => {
+            const image = images[actualIndex]
             const isLast = index === 3 && images.length > 5
 
             return (
@@ -232,7 +258,14 @@ export default function VillaGallery({ villa }) {
                 <img
                   src={encodeURI(image || "/placeholder.svg")}
                   alt={`${villa?.name || "Villa"} - Photo ${actualIndex + 1}`}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover transition-all duration-300 group-hover:scale-110 group-hover:brightness-105"
+                  onError={(e) => {
+                    if (e.currentTarget.dataset.fbk) return
+                    e.currentTarget.dataset.fbk = "1"
+                    e.currentTarget.src = "/placeholder.svg"
+                  }}
                 />
 
                 {/* Show More Overlay on Last Thumbnail */}
@@ -267,6 +300,9 @@ export default function VillaGallery({ villa }) {
       {/* Interactive Center Lightbox Popup Modal */}
       {isModalOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Photo gallery"
           className="fixed inset-0 z-[9999] bg-black/95 backdrop-blur-md flex flex-col justify-between p-3 sm:p-6"
           onClick={closeModal}
         >
@@ -332,7 +368,12 @@ export default function VillaGallery({ villa }) {
                 alt={`${villa?.name || "Villa"} - ${modalImageIndex + 1}`}
                 loading="eager"
                 onLoad={() => setIsMainImageLoading(false)}
-                onError={() => setIsMainImageLoading(false)}
+                onError={(e) => {
+                  setIsMainImageLoading(false)
+                  if (e.currentTarget.dataset.fbk) return
+                  e.currentTarget.dataset.fbk = "1"
+                  e.currentTarget.src = "/placeholder.svg"
+                }}
                 className={`max-h-[60vh] sm:max-h-[70vh] max-w-[92vw] sm:max-w-[85vw] object-contain rounded-xl border border-white/10 shadow-2xl transition-all duration-300 ${
                   isMainImageLoading ? "opacity-0 scale-95" : "opacity-100 scale-100"
                 }`}
@@ -357,9 +398,13 @@ export default function VillaGallery({ villa }) {
             className="w-full max-w-5xl mx-auto pt-2 z-20"
             onClick={(e) => e.stopPropagation()}
           >
+            {/* w-max + mx-auto centres the strip when it fits and keeps the
+                first photo reachable when 20+ thumbnails overflow: plain
+                justify-center on an overflowing flex row pushes the leading
+                items to negative x, where they can never be scrolled to. */}
             <div
               ref={thumbnailStripRef}
-              className="flex items-center gap-2 overflow-x-auto py-2 px-2 scrollbar-none justify-start sm:justify-center"
+              className="flex items-center gap-2 overflow-x-auto py-2 px-2 scrollbar-none w-max mx-auto max-w-full"
             >
               {images.map((img, idx) => (
                 <ModalThumbnail

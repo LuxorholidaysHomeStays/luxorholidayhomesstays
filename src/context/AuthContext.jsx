@@ -1,10 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import { API_BASE_URL, requireApiBaseUrl } from "../config/api";
 import { getRateLimitMessage, onUnauthorized } from "../utils/apiClient";
 
 const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
+  const navigate = useNavigate();
   const [authToken, setAuthToken] = useState(localStorage.getItem("authToken"));
   const [userData, setUserData] = useState(() => {
     const saved = localStorage.getItem("userData");
@@ -22,6 +24,14 @@ export const AuthProvider = ({ children }) => {
     return !!localStorage.getItem("authToken");
   });
   const isRefreshing = useRef(false);
+  const refreshPromiseRef = useRef(null);
+  // True (via ref, so guards read it fresh at effect time and clearing it
+  // never re-runs effects) from logout() start until the caller finishes
+  // navigating away. Route guards stand down while set: an intentional
+  // logout must land wherever the caller sends the user (/home), not bounce
+  // to /sign-in due to passive-effect ordering. Cleared by Navbar shortly
+  // after navigating home and on any successful login.
+  const loggingOutRef = useRef(false);
 
   const fetchWithBaseUrl = async (endpoint, options) => {
     requireApiBaseUrl();
@@ -55,7 +65,7 @@ export const AuthProvider = ({ children }) => {
       console.error("sendOTP error:", error);
       return {
         success: false,
-        message: "Failed to connect to authentication server. Please verify backend is running.",
+        message: "Cannot reach the server. Please check your connection and try again.",
       };
     }
   };
@@ -107,7 +117,7 @@ export const AuthProvider = ({ children }) => {
       console.error("verifyOTP error:", error);
       return {
         success: false,
-        message: "Verification failed. Please try again.",
+        message: "Cannot reach the server. Please check your connection and try again.",
       };
     }
   };
@@ -151,26 +161,6 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Complete a password reset with the code emailed by forgot-password.
-  const resetPassword = async (email, otp, newPassword) => {
-    try {
-      const response = await fetchWithBaseUrl("/api/auth/reset-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), otp: otp.trim(), newPassword }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.success === false) {
-        return { success: false, message: getRateLimitMessage(response, data, "Could not reset the password"), retryAfterSeconds: response.status === 429 ? Number(data.retryAfterSeconds || response.headers.get("Retry-After") || 0) : 0 };
-      }
-      return { success: true, message: data.message || "Password reset. Please sign in." };
-    } catch (error) {
-      console.error("resetPassword error:", error);
-      return { success: false, message: "Failed to connect to the authentication server" };
-    }
-  };
-
   // Profile update
   const updateUserProfile = async (profileData) => {
     try {
@@ -205,57 +195,66 @@ export const AuthProvider = ({ children }) => {
   // Refresh profile from Go backend. Returns whether the session is valid:
   // AuthGuard awaits this value, and returning nothing made every valid session
   // look invalid and bounce the user to the sign-in page.
-  const refreshAuthStatus = useCallback(async () => {
-    if (isRefreshing.current) return false;
+  const refreshAuthStatus = useCallback(() => {
+    if (refreshPromiseRef.current) return refreshPromiseRef.current;
     isRefreshing.current = true;
 
-    try {
-      const token = localStorage.getItem("authToken");
-      if (!token) {
-        setIsAuthenticated(false);
-        setUserData(null);
-        setAuthToken(null);
-        return false;
-      }
-
-      const response = await fetch(`${API_BASE_URL}/api/users/profile`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-      });
-
-      if (!response.ok) {
-        if (response.status === 401 || response.status === 403) {
-          localStorage.removeItem("authToken");
-          localStorage.removeItem("userData");
-          setAuthToken(null);
-          setUserData(null);
+    const promise = (async () => {
+      try {
+        const token = localStorage.getItem("authToken");
+        if (!token) {
           setIsAuthenticated(false);
+          setUserData(null);
+          setAuthToken(null);
+          return false;
         }
+
+        const response = await fetch(`${API_BASE_URL}/api/users/profile`, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          credentials: "include",
+        });
+
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            localStorage.removeItem("authToken");
+            localStorage.removeItem("userData");
+            setAuthToken(null);
+            setUserData(null);
+            setIsAuthenticated(false);
+          }
+          return false;
+        }
+
+        const data = await response.json();
+        if (!data.user) return false;
+
+        setUserData(data.user);
+        localStorage.setItem("userData", JSON.stringify(data.user));
+        setIsAuthenticated(true);
+        return true;
+      } catch (error) {
+        // Expected during a network outage; the global outage banner handles
+        // it and the session is preserved. Keep console noise out of app logs.
+        console.warn("Could not refresh auth status (offline?)");
         return false;
+      } finally {
+        setLoading(false);
+        isRefreshing.current = false;
+        refreshPromiseRef.current = null;
       }
+    })();
 
-      const data = await response.json();
-      if (!data.user) return false;
-
-      setUserData(data.user);
-      localStorage.setItem("userData", JSON.stringify(data.user));
-      setIsAuthenticated(true);
-      return true;
-    } catch (error) {
-      console.error("Error refreshing auth status:", error);
-      return false;
-    } finally {
-      setLoading(false);
-      isRefreshing.current = false;
-    }
+    refreshPromiseRef.current = promise;
+    return promise;
   }, []);
 
   // Logout
   const logout = useCallback(async () => {
+    loggingOutRef.current = true;
     try {
       await fetch(`${API_BASE_URL}/api/auth/logout`, {
         method: "POST",
@@ -271,17 +270,32 @@ export const AuthProvider = ({ children }) => {
       // language choice into the next session.
       localStorage.removeItem("authRedirectUrl");
       localStorage.removeItem("preferredLanguage");
+      // Pending guest-booking state must not leak into the next account.
+      localStorage.removeItem("pendingBookingReview");
+      localStorage.removeItem("pendingBookingData");
+      localStorage.removeItem("lastBookingGuest");
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith("bookingHoldExpiry:")) localStorage.removeItem(k);
+        }
+      } catch { /* storage unavailable */ }
+      sessionStorage.removeItem("redirectAfterLogin");
+      sessionStorage.removeItem("razorpayVerifyContext");
       setAuthToken(null);
       setUserData(null);
       setIsAuthenticated(false);
     }
   }, []);
 
+  const clearLoggingOut = useCallback(() => { loggingOutRef.current = false; }, []);
+
   const updateAuthToken = useCallback((token) => {
     if (token) {
       localStorage.setItem("authToken", token);
       setAuthToken(token);
       setIsAuthenticated(true);
+      loggingOutRef.current = false;
     } else {
       localStorage.removeItem("authToken");
       setAuthToken(null);
@@ -299,13 +313,27 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   // An expired token used to surface as "Failed to fetch" on every admin page
-  // because nothing reacted to a 401.
+  // because nothing reacted to a 401. Clear the session, release the
+  // intentional-logout guard (otherwise ProtectedRoute stands down forever on
+  // the protected URL), and send the user to sign-in.
   useEffect(() => {
     onUnauthorized(() => {
-      logout();
+      try {
+        localStorage.removeItem("authToken");
+        localStorage.removeItem("userData");
+      } catch { /* storage unavailable */ }
+      const fromPath = window.location.pathname + window.location.search;
+      logout().finally(clearLoggingOut);
+      try {
+        if (window.location.pathname !== "/sign-in") {
+          navigate("/sign-in", { state: { from: fromPath }, replace: true });
+        }
+      } catch {
+        window.location.assign("/sign-in");
+      }
     });
     return () => onUnauthorized(null);
-  }, [logout]);
+  }, [logout, clearLoggingOut, navigate]);
 
   useEffect(() => {
     refreshAuthStatus();
@@ -329,9 +357,10 @@ export const AuthProvider = ({ children }) => {
       verifyOTP,
       login: verifyOTP,
       passwordLogin,
-      resetPassword,
       updateUserProfile,
       logout,
+      loggingOutRef,
+      clearLoggingOut,
       loading,
       isAuthenticated,
       isAdmin,
@@ -348,6 +377,8 @@ export const AuthProvider = ({ children }) => {
       refreshAuthStatus,
       updateAuthToken,
       updateUserData,
+      loggingOutRef,
+      clearLoggingOut,
     ]
   );
 

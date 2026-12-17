@@ -1,9 +1,15 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
+import SEOHead from '../SEO/SEOHead';
 
 const TermsConditions = () => {
   return (
+    <>
+      <SEOHead
+        title="Terms & Conditions | Luxor Holiday Home Stays"
+        description="Booking, payment, cancellation and stay policies for Luxor Holiday Home Stays villas."
+      />
     <motion.div 
       className="terms-container py-12 px-6 md:px-10 lg:px-20 max-w-6xl mx-auto"
       initial={{ opacity: 0, y: 20 }}
@@ -26,7 +32,7 @@ const TermsConditions = () => {
           animate={{ opacity: 1 }}
           transition={{ delay: 0.3 }}
         >
-          Last Updated: {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+          Last Updated: December 15, 2026
         </motion.p>
       </div>
 
@@ -77,15 +83,15 @@ const TermsConditions = () => {
         
         <h3 className="text-xl font-semibold text-gray-700 mb-2 mt-6">Payment Terms</h3>
         <p className="text-gray-600 mb-4">
-          To secure a reservation, a payment of 50% of the total amount is required at the time of booking. 
-          The remaining balance must be paid at least 14 days prior to the check-in date. 
-          For bookings made less than 14 days before the check-in date, full payment is required at the time of booking.
+          Full payment is required at the time of booking through our secure online checkout (UPI, cards or net banking via Razorpay).
+          Your reservation is confirmed once payment succeeds and you receive our confirmation.
         </p>
         
         <h3 className="text-xl font-semibold text-gray-700 mb-2 mt-6">Security Deposit</h3>
         <p className="text-gray-600 mb-4">
-          A security deposit may be required at the time of check-in. This deposit will be refunded within 7 business days after check-out, 
-          subject to deductions for damages, missing items, or additional services requested during the stay.
+          No security deposit is charged through the website. A refundable deposit may be collected at the property at check-in where
+          applicable — if so, the amount and terms will be communicated to you before your stay, and refunds are subject to deductions
+          for damages, missing items, or additional services requested during the stay.
         </p>
       </motion.section>
 
@@ -98,12 +104,13 @@ const TermsConditions = () => {
         <h2 className="text-2xl font-playfair text-gray-800 mb-4">Cancellation and Modification Policy</h2>
         <h3 className="text-xl font-semibold text-gray-700 mb-2">Cancellation by Guest</h3>
         <p className="text-gray-600 mb-4">
-          All cancellations must be made in writing to the Company. The following refund policy applies:
+          You can request a cancellation from your booking's detail page at any time before check-in. Requests are reviewed by our
+          team and confirmed by email. Refunds follow this policy, applied to the amount paid:
         </p>
         <ul className="list-disc ml-6 mb-4 text-gray-600 space-y-1">
-          <li>More than 48 hours before check-in: 100% refund of the total booking amount</li>
-          <li>24-48 hours before check-in: 50% refund of the total booking amount</li>
-          <li>Less than 24 hours before check-in: No refund</li>
+          <li>More than 30 days before check-in: 75% refund</li>
+          <li>More than 15 days and up to 30 days before check-in: 50% refund</li>
+          <li>15 days or less before check-in: No refund</li>
         </ul>
         
         <h3 className="text-xl font-semibold text-gray-700 mb-2 mt-6">Modification of Booking</h3>
@@ -221,9 +228,9 @@ const TermsConditions = () => {
           If you have any questions regarding these Terms and Conditions, please contact us at:
         </p>
         <div className="bg-gray-50 border border-gray-200 rounded-lg p-6">
-          <p className="text-gray-700 mb-1"><span className="font-medium">Email:</span> support@luxorholidayhomestays.com</p>
+          <p className="text-gray-700 mb-1"><span className="font-medium">Email:</span> luxorholidayhomestays@gmail.com</p>
           <p className="text-gray-700 mb-1"><span className="font-medium">Phone:</span> +91 8015924647</p>
-          <p className="text-gray-700"><span className="font-medium">Address:</span> Luxor Holiday Home Stays, Chennai, Tamil Nadu, India</p>
+          <p className="text-gray-700"><span className="font-medium">Address:</span> Luxor Holiday Home Stays, 6/181, Dargah road, Kovalam main road, Kovalam taluk, Chengalpattu dt, Tamil Nadu 603 112</p>
         </div>
       </motion.section>
 
@@ -244,6 +251,7 @@ const TermsConditions = () => {
         </Link>
       </motion.div>
     </motion.div>
+    </>
   );
 };
 

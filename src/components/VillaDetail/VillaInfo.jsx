@@ -1,6 +1,12 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
+import { friendlyErrorMessage, fetchVillasCached } from "../../utils/apiClient"
+import { formatTime12h } from "../../utils/time"
+import { fetchAllActiveOffers, lowestOfferAmountForDate } from "../../utils/offersApi"
+import { API_BASE_URL } from "../../config/api"
+import { useServerRecovery } from "../../context/ServerStatusContext"
+import { villaCoverImage } from "../../utils/villaImageUtils"
 import {
-  MapPin,
+  MapPin, Clock,
   ChevronDown,
   Star,
   Users,
@@ -24,9 +30,8 @@ import {
   Calendar,
   X
 } from "lucide-react"
-import { useNavigate } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 import AmenitiesSection from "./AmenitiesSection"
-import UnifiedCalendar from "./unified-calender"
 
 // Default villa descriptions based on name
 const villaDescriptions = {
@@ -60,6 +65,7 @@ const villaDescriptions = {
 
   Features 2 spacious AC bedrooms with Hall AC, an exclusive rooftop private swimming pool experience, party speaker, TV, free Wi-Fi, basic kitchen amenities, refrigerator, inverter power backup, and dedicated caretaker service for up to 6 guests.`
 }
+
 
 const villaLocations = {
   "Amrith Palace": {
@@ -120,70 +126,6 @@ const villaLocations = {
   }
 }
 
-// Similar villas list for the bottom section
-const similarVillasList = [
-  {
-    id: "amrith-palace",
-    name: "Amrith Palace",
-    location: "Pattipulam, ECR",
-    price: 45000,
-    rating: 4.8,
-    reviewsCount: 38,
-    image: "/AmrithPalace/AP1.jpg",
-    specs: "9 Beds · 35 Guests"
-  },
-  {
-    id: "ram-water-villa",
-    name: "Ram Water Villa",
-    location: "Perur, ECR",
-    price: 30000,
-    rating: 4.9,
-    reviewsCount: 42,
-    image: "/ramwatervilla/RW1.jpg",
-    specs: "5 Beds · 12 Guests"
-  },
-  {
-    id: "east-coast-villa",
-    name: "East Coast Villa",
-    location: "Perur, ECR",
-    price: 15000,
-    rating: 4.7,
-    reviewsCount: 29,
-    image: "/eastcoastvilla/EC1.jpg",
-    specs: "3 Beds · 15 Guests"
-  },
-  {
-    id: "hermes-villa-4bhk",
-    name: "Hermes Villa 4Bhk",
-    location: "Akkarai, ECR",
-    price: 20000,
-    rating: 4.9,
-    reviewsCount: 31,
-    image: "/hermesvilla/hermes1.jpg",
-    specs: "4 Beds · 15 Guests"
-  },
-  {
-    id: "ram-new-water-villa-5bhk",
-    name: "Ram New Water Villa 5Bhk",
-    location: "Nemmeli, ECR",
-    price: 32000,
-    rating: 4.9,
-    reviewsCount: 25,
-    image: "/ramnewwatervilla/ramnew1.jpg",
-    specs: "5 Beds · 15 Guests"
-  },
-  {
-    id: "rooftop-villa-2bhk",
-    name: "Rooftop Villa 2Bhk",
-    location: "Nemmeli, ECR",
-    price: 8500,
-    rating: 4.85,
-    reviewsCount: 22,
-    image: "/rooftopvilla/rooftop1.jpg",
-    specs: "2 Beds · 6 Guests"
-  }
-]
-
 // Builds the map embed for THIS villa. Both branches of the previous ternary
 // hardcoded the same Kovalam latitude/longitude, so every villa showed the same
 // map regardless of where it actually stands.
@@ -201,33 +143,42 @@ function mapEmbedSrc(location, villaName) {
   return `https://maps.google.com/maps?q=${encodeURIComponent(query)}&z=14&output=embed`
 }
 
-export default function VillaInfo({
-  villa,
-  villaPricing,
-  checkInDate,
-  checkOutDate,
-  onDateChange,
-  blockedDates = []
-}) {
+export default function VillaInfo({ villa }) {
   const [activeTab, setActiveTab] = useState("overview")
   const [showFullDescription, setShowFullDescription] = useState(false)
-  const [showAmenitiesModal, setShowAmenitiesModal] = useState(false)
-  const [showReviewModal, setShowReviewModal] = useState(false)
-  const [calendarMonth, setCalendarMonth] = useState(new Date())
   const navigate = useNavigate()
 
-  const villaLocation = villaLocations[villa?.name] || {
-    address: villa?.location || "East Coast Road, Chennai, Tamil Nadu",
-    coordinates: "12.8000° N, 80.2400° E",
-    description: "Prime luxury villa located along the scenic East Coast Road.",
-    nearbyAttractions: ["Beach access - 5 min walk", "ECR Cafes & Dining - 10 min drive", "Sightseeing - 15 min drive"]
-  }
+  // Live VillaInfo row (description/address/times/map) — DB values win over
+  // the hardcoded name-keyed maps below, which remain only as fallbacks.
+  const [villaInfoData, setVillaInfoData] = useState(null)
+  useEffect(() => {
+    if (!villa?.id) return
+    let alive = true
+    fetch(`${API_BASE_URL}/api/villa-info/villa/${villa.id}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("villa-info fetch failed"))))
+      .then((j) => { if (alive) setVillaInfoData(j.villaInfo || j.data || null) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [villa?.id])
 
+  const villaLocation = villaLocations[villa?.name] || {
+    address: villa?.location || "",
+    coordinates: "",
+    description: "",
+    nearbyAttractions: []
+  }
+  // (effectiveAddress/effectiveMapLocation are derived from the API row above)
+
+  // Seeded rows carry placeholder text ("Seeded villa info for …") which
+  // must never win over the villa's real long description.
+  const rawInfoDescription = (villaInfoData?.description || "").trim();
+  const infoDescription = /^seeded villa info for\b/i.test(rawInfoDescription) ? "" : rawInfoDescription;
   const defaultDescription =
-    villaDescriptions[villa?.name] ||
+    infoDescription ||
     villa?.longDescription ||
+    villaDescriptions[villa?.name] ||
     villa?.description ||
-    "Experience luxury and relaxation in our premier villa equipped with modern amenities, private swimming pool, and comfortable living spaces for a memorable holiday."
+    ""
 
   const scrollToSection = (id) => {
     setActiveTab(id)
@@ -237,16 +188,154 @@ export default function VillaInfo({
     }
   }
 
-  // Filter out current villa from similar villas
-  const filteredSimilarVillas = similarVillasList.filter(
-    (v) => v.name.toLowerCase() !== (villa?.name || "").toLowerCase()
-  )
+  // DB-first similar villas (real UUIDs, real prices, Supabase cover thumbs).
+  // Clicking a card navigates to that villa's own /villa/<uuid> page.
+  const [apiSimilarVillas, setApiSimilarVillas] = useState(null)
+  const [activeOffers, setActiveOffers] = useState([])
+  const offersReloadRef = useRef(null)
+  const similarReloadRef = useRef(null)
+  useEffect(() => {
+    let cancelled = false
+    const loadOffers = (force = false) => {
+      fetchAllActiveOffers(force ? { force: true } : undefined).then((res) => {
+        if (!cancelled) setActiveOffers(res.offers || [])
+      })
+    }
+    offersReloadRef.current = () => loadOffers(true)
+    loadOffers()
+    return () => { cancelled = true; offersReloadRef.current = null }
+  }, [])
+  const offerPriceForSimilar = (item) => {
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+    const offer = lowestOfferAmountForDate(activeOffers, item?.name, today)
+    return offer > 0 && offer < Number(item?.price || 0) ? offer : 0
+  }
+  useEffect(() => {
+    let alive = true
+    // Shared, deduped list fetch (the footer/home already request the same
+    // list); force=true on server recovery so stale data is replaced.
+    const loadSimilar = (force = false) => {
+      fetchVillasCached(force)
+        .then((j) => {
+          const list = j.villas || j.data || []
+          if (!alive || !Array.isArray(list)) return
+          const mapped = list
+            .filter((v) => v.id && String(v.id) !== String(villa?.id || "") && v.name?.toLowerCase() !== (villa?.name || "").toLowerCase())
+            .map((v) => ({
+              id: v.id,
+              name: v.name,
+              location: v.location || "",
+              price: (v.name || "").trim().toLowerCase() === "opal villa" ? 40000 : Number(v.weekdayPrice || v.price) || 0,
+              rating: Number(v.rating) || 0,
+              image: villaCoverImage(v, { thumb: true }),
+              fullImage: villaCoverImage(v),
+              specs: `${v.bedrooms || "—"} Beds · ${v.guests || "—"} Guests`,
+            }))
+          if (mapped.length) setApiSimilarVillas(mapped)
+        })
+        .catch(() => {})
+    }
+    similarReloadRef.current = () => loadSimilar(true)
+    loadSimilar()
+    return () => {
+      alive = false
+      similarReloadRef.current = null
+    }
+  }, [villa?.id, villa?.name])
+  const displaySimilarVillas = apiSimilarVillas || []
+
+
+  const effectiveAddress = villaInfoData?.address || villa?.location || villaLocation.address
+  const effectiveMapLocation = villaInfoData?.mapLocation || ""
+
+  // --- Reviews (live API) ---
+  const [reviewsList, setReviewsList] = useState([])
+  const [reviewsTotal, setReviewsTotal] = useState(0)
+  const [reviewsLoading, setReviewsLoading] = useState(true)
+  const [reviewsFailed, setReviewsFailed] = useState(false)
+  const [reviewRating, setReviewRating] = useState(5)
+  const [reviewText, setReviewText] = useState("")
+  const [reviewSubmitting, setReviewSubmitting] = useState(false)
+  const [reviewError, setReviewError] = useState("")
+  const [reviewSuccess, setReviewSuccess] = useState("")
+
+  const loadReviews = useCallback(async () => {
+    if (!villa?.id) return
+    setReviewsLoading(true)
+    try {
+      // No page/pageSize: the backend returns every review for this villa in
+      // one response. We only render the newest five, but need all ratings to
+      // build the Google-style star distribution below.
+      const res = await fetch(`${API_BASE_URL}/api/reviews?villaId=${villa.id}`)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "Failed to load reviews")
+      const allReviews = data.reviews || data.data || []
+      setReviewsList(allReviews)
+      setReviewsTotal(data.pagination?.total ?? allReviews.length)
+      setReviewsFailed(false)
+    } catch {
+      setReviewsList([])
+      setReviewsTotal(0)
+      setReviewsFailed(true)
+    } finally {
+      setReviewsLoading(false)
+    }
+  }, [villa?.id])
+
+  useEffect(() => { loadReviews() }, [loadReviews])
+  useServerRecovery(() => {
+    offersReloadRef.current?.();
+    if (!apiSimilarVillas?.length) similarReloadRef.current?.();
+    if (reviewsFailed) loadReviews();
+  })
+
+  // Google-style rating breakdown. Counts come from every review, not just the
+  // five shown below, so the bars always match the displayed total.
+  const ratingBreakdown = [5, 4, 3, 2, 1].map((star) => ({
+    star,
+    count: reviewsList.filter((r) => Number(r.rating) === star).length,
+  }))
+  const maxRatingCount = Math.max(1, ...ratingBreakdown.map((b) => b.count))
+  const topReviews = reviewsList.slice(0, 5)
+
+  const submitReview = async (e) => {
+    e.preventDefault()
+    setReviewError("")
+    setReviewSuccess("")
+    const token = localStorage.getItem("authToken")
+    if (!token) {
+      navigate("/sign-in", { state: { from: window.location.pathname } })
+      return
+    }
+    if (!reviewText.trim()) {
+      setReviewError("Please write a few words about your stay.")
+      return
+    }
+    setReviewSubmitting(true)
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/reviews`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ villaId: villa.id, rating: reviewRating, comment: reviewText.trim() }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.success === false) throw new Error(data.error || "Could not submit your review. Please try again.")
+      setReviewText("")
+      setReviewRating(5)
+      setReviewSuccess("Thank you! Your review has been published.")
+      loadReviews()
+    } catch (err) {
+      setReviewError(friendlyErrorMessage(err, "Could not submit your review. Please try again."))
+    } finally {
+      setReviewSubmitting(false)
+    }
+  }
 
   return (
     <div className="space-y-8 text-gray-900">
       {/* Sub-Navigation Tabs (Image 2 style) */}
       <div className="border-b border-gray-200">
-        <div className="flex gap-8 overflow-x-auto scrollbar-none py-1">
+        <div role="tablist" aria-label="Villa sections" className="flex gap-8 overflow-x-auto scrollbar-none py-1">
           {[
             { id: "overview", label: "Overview" },
             { id: "amenities", label: "Amenities" },
@@ -255,6 +344,8 @@ export default function VillaInfo({
           ].map((tab) => (
             <button
               key={tab.id}
+              role="tab"
+              aria-selected={activeTab === tab.id}
               onClick={() => scrollToSection(tab.id)}
               className={`pb-3 text-sm font-semibold whitespace-nowrap transition-colors relative ${
                 activeTab === tab.id
@@ -269,27 +360,37 @@ export default function VillaInfo({
       </div>
 
       {/* Villa Title & Specs Header */}
-      <div id="overview" className="space-y-3 pt-2">
+      <div id="overview" className="space-y-3 pt-2 scroll-mt-28">
         <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-gray-900">
           {villa?.name || "Luxury Villa"}
         </h1>
 
         {/* Specs Badges Row */}
         <div className="flex flex-wrap items-center gap-4 text-sm text-gray-700 font-medium">
-          <div className="flex items-center gap-1.5">
-            <Users className="w-4 h-4 text-gray-500" />
-            <span>{villa?.capacity || villa?.guests || 8} Guests</span>
-          </div>
-          <span>•</span>
-          <div className="flex items-center gap-1.5">
-            <Bed className="w-4 h-4 text-gray-500" />
-            <span>{villa?.bedrooms || 4} Bedroom</span>
-          </div>
-          <span>•</span>
-          <div className="flex items-center gap-1.5">
-            <Bath className="w-4 h-4 text-gray-500" />
-            <span>{villa?.bathrooms || 3} Bathroom</span>
-          </div>
+          {(villa?.capacity || villa?.guests) > 0 && (
+            <div className="flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-gray-500" />
+              <span>{villa.capacity || villa.guests} Guests</span>
+            </div>
+          )}
+          {Number(villa?.bedrooms) > 0 && (
+            <>
+              <span>•</span>
+              <div className="flex items-center gap-1.5">
+                <Bed className="w-4 h-4 text-gray-500" />
+                <span>{villa.bedrooms} Bedroom{villa.bedrooms !== 1 ? "s" : ""}</span>
+              </div>
+            </>
+          )}
+          {Number(villa?.bathrooms) > 0 && (
+            <>
+              <span>•</span>
+              <div className="flex items-center gap-1.5">
+                <Bath className="w-4 h-4 text-gray-500" />
+                <span>{villa.bathrooms} Bathroom{villa.bathrooms !== 1 ? "s" : ""}</span>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Rating & Location */}
@@ -305,6 +406,12 @@ export default function VillaInfo({
             <MapPin className="w-3.5 h-3.5 text-gray-400" />
             <span>{villa?.location || "Location on request"}</span>
           </div>
+          {(villaInfoData?.checkIn || villaInfoData?.checkOut) && (
+            <div className="flex items-center gap-1 text-gray-600">
+              <Clock className="w-3.5 h-3.5 text-gray-400" />
+              <span>Check-in {formatTime12h(villaInfoData.checkIn) || "—"} · Check-out {formatTime12h(villaInfoData.checkOut) || "—"}</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -312,6 +419,7 @@ export default function VillaInfo({
       <hr className="border-gray-200" />
 
       {/* About this Property Section */}
+{defaultDescription && (
       <div className="space-y-4">
         <h2 className="text-xl font-bold text-gray-900">About this Property</h2>
         <div className="text-gray-700 leading-relaxed text-sm sm:text-base space-y-3">
@@ -331,6 +439,7 @@ export default function VillaInfo({
           )}
         </div>
       </div>
+      )}
 
       {/* Opal Villa Pricing Structure & Terms Section */}
       {(villa?.name || "").trim().toLowerCase() === "opal villa" && (
@@ -377,7 +486,7 @@ export default function VillaInfo({
       <hr className="border-gray-200" />
 
       {/* Amenities Section */}
-      <div id="amenities" className="pt-2">
+      <div id="amenities" className="pt-2 scroll-mt-28">
         <AmenitiesSection amenities={villa?.amenities || []} villaName={villa?.name} />
       </div>
 
@@ -385,11 +494,11 @@ export default function VillaInfo({
       <hr className="border-gray-200" />
 
       {/* Explore the area (Map) Section */}
-      <div id="map" className="space-y-4 pt-2">
+      <div id="map" className="space-y-4 pt-2 scroll-mt-28">
         <h2 className="text-xl font-bold text-gray-900">Explore the area</h2>
         <div className="rounded-2xl overflow-hidden border border-gray-200 h-[280px] sm:h-[350px] bg-gray-100">
           <iframe
-            src={mapEmbedSrc(villaLocation, villa?.name)}
+            src={mapEmbedSrc({ ...villaLocation, address: effectiveAddress, coordinates: effectiveMapLocation || villaLocation.coordinates }, villa?.name)}
             width="100%"
             height="100%"
             style={{ border: 0 }}
@@ -402,7 +511,7 @@ export default function VillaInfo({
         <div className="space-y-2 pt-1">
           <div className="flex items-center gap-2 text-gray-700 text-sm font-medium">
             <MapPin className="w-4 h-4 text-gray-500 flex-shrink-0" />
-            <span>{villaLocation.address}</span>
+            <span>{effectiveAddress}</span>
           </div>
           {villaLocation.nearbyAttractions && villaLocation.nearbyAttractions.length > 0 && (
             <div className="text-xs sm:text-sm text-gray-500 pl-6 space-y-1">
@@ -419,132 +528,183 @@ export default function VillaInfo({
       {/* Divider */}
       <hr className="border-gray-200" />
 
-      {/* Reviews Section */}
-      <div id="reviews" className="space-y-5 pt-2">
-        <div className="flex items-center justify-between">
+      {/* Reviews Section — live from /api/reviews */}
+      <div id="reviews" className="space-y-5 pt-2 scroll-mt-28">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
             <h2 className="text-xl font-bold text-gray-900">Reviews</h2>
             <div className="flex items-center gap-1.5 text-sm text-gray-700 mt-1">
               <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
-              <span className="font-bold text-gray-900">{villa?.rating || 4.7}</span>
+              <span className="font-bold text-gray-900">{villa?.rating ? Number(villa.rating).toFixed(1) : "—"}</span>
               <span className="text-gray-400">·</span>
-              <span className="text-gray-600">57 guest reviews</span>
+              <span className="text-gray-600 font-medium">{reviewsTotal} total review{reviewsTotal === 1 ? "" : "s"}</span>
             </div>
           </div>
-          <button
-            onClick={() => setShowReviewModal(true)}
-            className="px-4 py-2 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] hover:from-[#BFA181] hover:to-[#D4AF37] text-white rounded-xl text-sm font-semibold transition-all duration-300 transform hover:scale-105 active:scale-95 cursor-pointer shadow-sm"
-          >
-            Write a Review
-          </button>
         </div>
 
-        {/* Review Box / Prompt */}
-        <div className="border border-gray-200 rounded-xl p-6 text-center bg-gray-50/50 space-y-3">
-          <p className="text-gray-600 text-sm sm:text-base">
-            No reviews yet. We'd love to hear your experience — be the first to leave a review!
-          </p>
+        {reviewsLoading ? (
+          <div className="flex items-center gap-3 text-gray-500 text-sm py-4">
+            <div className="w-5 h-5 border-2 border-gray-300 border-t-[#D4AF37] rounded-full animate-spin" />
+            Loading reviews…
+          </div>
+        ) : reviewsFailed ? (
+          <div className="border border-red-200 rounded-xl p-6 text-center bg-red-50/60" role="alert">
+            <p className="text-red-700 text-sm sm:text-base">We couldn't load reviews right now.</p>
+            <button type="button" onClick={() => loadReviews()} className="mt-3 px-5 py-2 bg-red-600 text-white rounded-lg text-sm font-semibold hover:bg-red-700 transition-colors">
+              Retry
+            </button>
+          </div>
+        ) : reviewsList.length === 0 ? (
+          <div className="border border-gray-200 rounded-xl p-6 text-center bg-gray-50/50">
+            <p className="text-gray-600 text-sm sm:text-base">No reviews yet. Be the first to share your experience below.</p>
+          </div>
+        ) : (
+          <>
+            {/* Google-style distribution: how many reviews gave each star rating */}
+            <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-4 sm:p-5 space-y-2">
+              {ratingBreakdown.map(({ star, count }) => (
+                <div key={star} className="flex items-center gap-2 sm:gap-3">
+                  <span className="w-8 shrink-0 text-xs sm:text-sm text-gray-700 font-medium text-right">{star} ★</span>
+                  <div className="flex-1 h-2 sm:h-2.5 rounded-full bg-gray-200 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-amber-400 transition-all"
+                      style={{ width: `${(count / maxRatingCount) * 100}%` }}
+                      role="progressbar"
+                      aria-label={`${count} reviews with ${star} stars`}
+                      aria-valuenow={count}
+                      aria-valuemin={0}
+                      aria-valuemax={maxRatingCount}
+                    />
+                  </div>
+                  <span className="w-8 shrink-0 text-xs sm:text-sm text-gray-600 text-right">{count}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Only the five most recent reviews are shown; the bars above and
+                the total cover the rest. */}
+            <div className="space-y-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Recent reviews</p>
+              {topReviews.map((r) => (
+                <div key={r.id} className="border-b border-gray-100 pb-4 last:border-b-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-sm text-gray-900">{r.author || "Guest"}</span>
+                    <span className="text-amber-500 text-sm" aria-label={`${r.rating} out of 5 stars`}>{"★".repeat(Math.max(0, Math.min(5, r.rating || 0)))}{"☆".repeat(Math.max(0, 5 - (r.rating || 0)))}</span>
+                    {r.createdAt && !Number.isNaN(new Date(r.createdAt).getTime()) && <span className="text-xs text-gray-400">{new Date(r.createdAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</span>}
+                  </div>
+                  <p className="text-sm text-gray-700 mt-1">{r.comment}</p>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        <form onSubmit={submitReview} className="border border-gray-200 rounded-xl p-4 space-y-3 bg-gray-50/60">
+          <h3 className="font-semibold text-sm text-gray-900">Write a Review</h3>
+          <div className="flex items-center gap-1" role="radiogroup" aria-label="Your rating">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="radio"
+                aria-checked={reviewRating === n}
+                aria-label={`${n} star${n > 1 ? "s" : ""}`}
+                onClick={() => setReviewRating(n)}
+                className={reviewRating >= n ? "text-amber-500 text-2xl leading-none" : "text-gray-300 text-2xl leading-none"}
+              >
+                ★
+              </button>
+            ))}
+          </div>
+          <textarea
+            value={reviewText}
+            onChange={(e) => setReviewText(e.target.value)}
+            rows={3}
+            maxLength={1000}
+            placeholder="Share your experience at this villa…"
+            aria-label="Your review"
+            className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white"
+          />
+          {reviewError && <p className="text-sm text-red-600" role="alert">{reviewError}</p>}
+          {reviewSuccess && <p className="text-sm text-green-600" role="status">{reviewSuccess}</p>}
           <button
-            onClick={() => setShowReviewModal(true)}
-            className="px-5 py-2.5 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] hover:from-[#BFA181] hover:to-[#D4AF37] text-white rounded-xl text-sm font-semibold transition-all duration-300 transform hover:scale-105 active:scale-95 cursor-pointer shadow-sm"
+            type="submit"
+            disabled={reviewSubmitting}
+            className="px-5 py-2.5 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] text-white rounded-xl text-sm font-semibold transition-all hover:brightness-105 disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            Write a Review
+            {reviewSubmitting ? "Submitting…" : "Submit Review"}
           </button>
-        </div>
+          <p className="text-[11px] text-gray-400">Reviews require a booking for this villa. One review per guest per villa.</p>
+        </form>
       </div>
 
       {/* Divider */}
       <hr className="border-gray-200" />
 
-      {/* Similar Properties Section */}
+      {/* Similar Properties Section (DB-backed; hidden when unavailable) */}
+      {displaySimilarVillas.length > 0 && (
       <div className="space-y-4 pt-2">
         <h2 className="text-xl font-bold text-gray-900">Similar properties</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredSimilarVillas.map((item) => (
-            <div
-              key={item.id}
-              onClick={() => {
-                window.scrollTo(0, 0)
-                navigate(`/villa/${item.id}`)
-              }}
-              className="cursor-pointer group border border-gray-200 rounded-2xl overflow-hidden hover:border-gray-300 transition-all bg-white"
+          {displaySimilarVillas.map((item) => (
+            <Link
+              key={item.id || item.name}
+              to={`/villa/${item.id}`}
+              onClick={() => window.scrollTo(0, 0)}
+              className="block cursor-pointer group border border-gray-200 rounded-2xl overflow-hidden hover:border-gray-300 transition-all bg-white"
             >
               <div className="h-44 w-full overflow-hidden bg-gray-100 relative">
                 <img
                   src={item.image}
                   alt={item.name}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  onError={(e) => {
+                    if (e.currentTarget.dataset.fbk === "1" && item.fullImage && item.fullImage !== item.image) {
+                      e.currentTarget.dataset.fbk = "2"
+                      e.currentTarget.src = item.fullImage
+                      return
+                    }
+                    if (e.currentTarget.dataset.fbk) return
+                    e.currentTarget.dataset.fbk = "1"
+                    e.currentTarget.src = item.fullImage || item.image || "/placeholder.svg"
+                  }}
                 />
               </div>
               <div className="p-4 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-gray-900 text-base truncate">{item.name}</h3>
-                  <div className="flex items-center gap-1 text-xs font-semibold text-gray-800">
-                    <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                    <span>{item.rating}</span>
-                  </div>
+                  {Number(item.rating) > 0 && (
+                    <div className="flex items-center gap-1 text-xs font-semibold text-gray-800">
+                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                      <span>{item.rating}</span>
+                    </div>
+                  )}
                 </div>
                 <p className="text-xs text-gray-500">{item.location} • {item.specs}</p>
                 <div className="pt-1">
-                  <span className="font-bold text-gray-900 text-sm">₹{item.price?.toLocaleString()}</span>
+                  {!(Number(item.price) > 0) ? (
+                    <span className="font-bold text-gray-900 text-sm">Price on request</span>
+                  ) : offerPriceForSimilar(item) > 0 ? (
+                    <>
+                      <span className="line-through text-gray-400 text-xs mr-1.5">₹{Number(item.price).toLocaleString("en-IN")}</span>
+                      <span className="font-bold text-green-600 text-sm">₹{offerPriceForSimilar(item).toLocaleString("en-IN")}</span>
+                      <span className="ml-1.5 align-middle text-[10px] font-semibold text-green-600 bg-green-50 border border-green-200 rounded px-1 py-0.5">Offer</span>
+                    </>
+                  ) : (
+                    <span className="font-bold text-gray-900 text-sm">₹{Number(item.price).toLocaleString("en-IN")}</span>
+                  )}
                   <span className="text-xs text-gray-500"> for 1 night</span>
                 </div>
               </div>
-            </div>
+            </Link>
           ))}
         </div>
       </div>
-
-      {/* Amenities Modal */}
-      {showAmenitiesModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-y-auto p-6 relative animate-fadeIn border border-gray-200">
-            <button
-              onClick={() => setShowAmenitiesModal(false)}
-              className="absolute top-4 right-4 text-gray-500 hover:text-gray-900 p-2 rounded-full hover:bg-gray-100"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <h3 className="text-2xl font-bold text-gray-900 mb-6">What this place offers</h3>
-            <AmenitiesSection amenities={villa?.amenities || []} villaName={villa?.name} />
-          </div>
-        </div>
       )}
 
       {/* Write Review Modal */}
-      {showReviewModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 relative animate-fadeIn border border-gray-200 space-y-4">
-            <button
-              onClick={() => setShowReviewModal(false)}
-              className="absolute top-4 right-4 text-gray-500 hover:text-gray-900 p-2 rounded-full hover:bg-gray-100 cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <h3 className="text-xl font-bold text-gray-900">Write a Review</h3>
-            <p className="text-sm text-gray-500">Share your experience at {villa?.name || "this villa"}.</p>
-            <div className="flex gap-2">
-              {[1, 2, 3, 4, 5].map((s) => (
-                <Star key={s} className="w-6 h-6 text-amber-400 fill-amber-400 cursor-pointer" />
-              ))}
-            </div>
-            <textarea
-              rows={4}
-              placeholder="Tell other guests what you loved about this property..."
-              className="w-full border border-gray-300 rounded-xl p-3 text-sm focus:outline-none focus:border-[#D4AF37]"
-            />
-            <button
-              onClick={() => {
-                setShowReviewModal(false)
-                alert("Thank you for your review! It will be posted after moderation.")
-              }}
-              className="w-full py-2.5 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] hover:from-[#BFA181] hover:to-[#D4AF37] text-white rounded-xl font-semibold text-sm transition-all duration-300 transform hover:scale-[1.02] active:scale-95 cursor-pointer shadow-sm"
-            >
-              Submit Review
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

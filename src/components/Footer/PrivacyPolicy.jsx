@@ -1,9 +1,15 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
+import SEOHead from '../SEO/SEOHead';
 
 const PrivacyPolicy = () => {
   return (
+    <>
+      <SEOHead
+        title="Privacy Policy | Luxor Holiday Home Stays"
+        description="How Luxor Holiday Home Stays collects, uses and protects your personal information when you book a villa with us."
+      />
     <motion.div 
       className="privacy-policy-container py-12 px-6 md:px-10 lg:px-20 max-w-6xl mx-auto"
       initial={{ opacity: 0, y: 20 }}
@@ -26,7 +32,7 @@ const PrivacyPolicy = () => {
           animate={{ opacity: 1 }}
           transition={{ delay: 0.3 }}
         >
-          Last Updated: {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+          Last Updated: December 15, 2026
         </motion.p>
       </div>
 
@@ -62,7 +68,6 @@ const PrivacyPolicy = () => {
           <li>Make a booking or reservation</li>
           <li>Subscribe to our newsletter</li>
           <li>Request information or assistance</li>
-          <li>Participate in promotions or surveys</li>
           <li>Submit a review</li>
         </ul>
         <p className="text-gray-600 mb-4">
@@ -72,8 +77,6 @@ const PrivacyPolicy = () => {
           <li>Name, email address, phone number, and postal address</li>
           <li>Payment information</li>
           <li>Guest preferences and special requests</li>
-          <li>Demographic information</li>
-          <li>Identity verification information</li>
         </ul>
 
         <h3 className="text-xl font-semibold text-gray-700 mb-2 mt-6">Automatically Collected Information</h3>
@@ -118,14 +121,14 @@ const PrivacyPolicy = () => {
         animate={{ opacity: 1 }}
         transition={{ delay: 0.7 }}
       >
-        <h2 className="text-2xl font-playfair text-gray-800 mb-4">Cookies and Tracking Technologies</h2>
+        <h2 className="text-2xl font-playfair text-gray-800 mb-4">Local Storage and Cookies</h2>
         <p className="text-gray-600 mb-4">
-          We use cookies and similar tracking technologies to collect information about your browsing activities. 
-          Cookies help us enhance your experience on our site, analyze usage patterns, and deliver personalized content.
+          We use browser storage (local storage, not advertising cookies) to keep you signed in and to remember an
+          in-progress booking between steps. We do not use advertising or analytics tracking cookies.
         </p>
         <p className="text-gray-600">
-          You can set your browser to refuse all or some browser cookies or to alert you when cookies are being sent. 
-          However, if you disable or refuse cookies, some parts of our website may become inaccessible or not function properly.
+          You can clear site data in your browser settings at any time. Doing so will sign you out and may discard an
+          in-progress booking that has not been completed yet.
         </p>
       </motion.section>
 
@@ -142,8 +145,7 @@ const PrivacyPolicy = () => {
         <ul className="list-disc ml-6 mb-4 text-gray-600 space-y-1">
           <li>Service providers who perform services on our behalf</li>
           <li>Villa owners and property managers to fulfill your booking</li>
-          <li>Payment processors to complete transactions</li>
-          <li>Analytics and search engine providers to improve our website</li>
+          <li>Payment processors (currently Razorpay) to complete transactions</li>
           <li>Legal authorities when required by law</li>
         </ul>
         <p className="text-gray-600">
@@ -214,9 +216,9 @@ const PrivacyPolicy = () => {
           If you have any questions or concerns about this privacy policy or our practices, please contact us at:
         </p>
         <div className="bg-gray-50 border border-gray-200 rounded-lg p-6">
-          <p className="text-gray-700 mb-1"><span className="font-medium">Email:</span> support@luxorholidayhomestays.com</p>
+          <p className="text-gray-700 mb-1"><span className="font-medium">Email:</span> luxorholidayhomestays@gmail.com</p>
           <p className="text-gray-700 mb-1"><span className="font-medium">Phone:</span> +91 8015924647</p>
-          <p className="text-gray-700"><span className="font-medium">Address:</span> Luxor Holiday Home Stays, Chennai, Tamil Nadu, India</p>
+          <p className="text-gray-700"><span className="font-medium">Address:</span> Luxor Holiday Home Stays, 6/181, Dargah road, Kovalam main road, Kovalam taluk, Chengalpattu dt, Tamil Nadu 603 112</p>
         </div>
       </motion.section>
 
@@ -237,6 +239,7 @@ const PrivacyPolicy = () => {
         </Link>
       </motion.div>
     </motion.div>
+    </>
   );
 };
 

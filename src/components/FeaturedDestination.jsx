@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronLeft, ChevronRight, MapPin, Star, Heart } from 'lucide-react'
-import { API_BASE_URL } from '../config/api'
+import { ChevronLeft, ChevronRight, MapPin, Star, Heart, MoveHorizontal } from 'lucide-react'
+import { withCoverFirst, storageThumbUrl } from '../utils/villaImageUtils'
+import { api, fetchVillasCached } from '../utils/apiClient'
+import { fetchAllActiveOffers, lowestOfferAmountForDate } from '../utils/offersApi'
+import { useServerRecovery } from '../context/ServerStatusContext'
+import { useAuth } from '../context/AuthContext'
 import { useNavigate } from "react-router-dom"
+import { toast } from "../utils/toast"
 
 // Import villa image collections
 // Amrith Palace Images
@@ -249,20 +254,104 @@ const villaImageCollections = {
 };
 
 const getVillaImages = (villa) => {
+  // DB/Supabase images first (cover = order 1); local collections as fallback
+  const backendImages = Array.isArray(villa.images) ? villa.images.filter(Boolean) : [];
+  if (backendImages.length > 0) return withCoverFirst(backendImages, villa.mainImage);
+  if (villa.mainImage) return [villa.mainImage];
+
   const villaName = String(villa.name || '').trim().toLowerCase();
   const matchedKey = Object.keys(villaImageCollections).find(
     (key) => key.toLowerCase() === villaName,
   );
   if (matchedKey) return villaImageCollections[matchedKey];
 
-  const backendImages = Array.isArray(villa.images) ? villa.images.filter(Boolean) : [];
-  if (backendImages.length > 0) return backendImages;
-
-  return villa.mainImage ? [villa.mainImage] : [];
+  return [];
 }
 
 export const FeaturedDestination = () => {
   const [properties, setProperties] = useState([]);
+
+  // Refetch automatically when the server recovers from an outage (no hard
+  // refresh needed); the loader ref always points at the latest closure.
+  const reloadRef = useRef(null);
+  const offersReloadRef = useRef(null);
+  useServerRecovery(() => {
+    reloadRef.current?.();
+    offersReloadRef.current?.();
+  });
+
+  const [activeOffers, setActiveOffers] = useState([])
+  useEffect(() => {
+    let cancelled = false
+    const loadOffers = (force = false) => {
+      fetchAllActiveOffers(force ? { force: true } : undefined).then((res) => {
+        if (!cancelled && res.success) setActiveOffers(res.offers || [])
+      })
+    }
+    offersReloadRef.current = () => loadOffers(true)
+    loadOffers()
+    return () => { cancelled = true }
+  }, [])
+  const offerPriceForProperty = (property) => {
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+    const offer = lowestOfferAmountForDate(activeOffers, property?.name, today)
+    return offer > 0 && offer < Number(property?.price || 0) ? offer : 0
+  }
+  const [favIds, setFavIds] = useState(() => new Set());
+  const favBusyRef = useRef(new Set());
+  const { isAuthenticated, authToken } = useAuth();
+
+  // Load the signed-in user's favorites so hearts reflect saved state, and
+  // clear them when the user logs out (logout on /home doesn't remount this
+  // component, so stale hearts would otherwise leak across accounts).
+  useEffect(() => {
+    if (!isAuthenticated || !authToken) {
+      setFavIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    api("/api/users/favorites")
+      .then((data) => {
+        if (!cancelled && data?.success) {
+          setFavIds(new Set((data.favorites || []).map((f) => String(f.villaId || f.villa_id || "")).filter(Boolean)));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isAuthenticated, authToken]);
+
+  const handleFavorite = async (e, property) => {
+    e.stopPropagation();
+    if (!isAuthenticated || !authToken) {
+      toast.info("Please log in to save this villa to your favorites.");
+      navigate("/sign-in?redirect=" + encodeURIComponent(window.location.pathname + window.location.search));
+      return;
+    }
+    const villaId = String(property.id || property._id || "");
+    if (!villaId || favBusyRef.current.has(villaId)) return;
+    favBusyRef.current.add(villaId);
+    const isFav = favIds.has(villaId);
+    try {
+      if (isFav) {
+        await api(`/api/users/favorites/${encodeURIComponent(villaId)}`, { method: "DELETE" });
+      } else {
+        await api("/api/users/favorites", {
+          method: "POST",
+          body: { villaId, villaName: property.name, villaLocation: property.location, villaPrice: property.price, villaImage: property.featuredImage || null },
+        });
+      }
+      setFavIds((prev) => { const next = new Set(prev); if (isFav) next.delete(villaId); else next.add(villaId); return next; });
+      toast.success(isFav ? "Villa removed from your favorites." : "Villa added to your favorites!");
+    } catch (err) {
+      if (err?.status === 401) {
+        toast.error("Your session has expired. Please sign in again.");
+      } else {
+        toast.error("There was a problem updating your favorites. Please try again.");
+      }
+    } finally {
+      favBusyRef.current.delete(villaId);
+    }
+  };
   const [activeIndex, setActiveIndex] = useState(0)
   const [isTransitioning, setIsTransitioning] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -272,6 +361,8 @@ export const FeaturedDestination = () => {
   // Touch/swipe support
   const touchStartRef = useRef(null);
   const touchEndRef = useRef(null);
+  const autoplayPausedRef = useRef(false);
+  const nextSlideRef = useRef(null);
 
   const handleTouchStart = (e) => {
     touchStartRef.current = e.targetTouches[0].clientX;
@@ -307,9 +398,10 @@ export const FeaturedDestination = () => {
     return () => clearTimeout(timer)
   }, [activeIndex])
 
+  nextSlideRef.current = nextSlide;
   useEffect(() => {
     const interval = setInterval(() => {
-      nextSlide();
+      if (!autoplayPausedRef.current && !document.hidden) nextSlideRef.current?.();
     }, 7000); // Change interval to 7 seconds
     return () => clearInterval(interval)
   }, [properties.length])
@@ -323,74 +415,15 @@ export const FeaturedDestination = () => {
     }
   }, [showSwipeHint])
 
-  // Helper function to find the best matching villa name in our collections
-  const getBestMatchingVillaImages = (villaName) => {
-    // Direct match
-    if (villaImageCollections[villaName]) {
-      return villaImageCollections[villaName];
-    }
-
-    // Case insensitive match
-    const lowercaseVillaName = villaName.toLowerCase().trim();
-    for (const [key, imageArray] of Object.entries(villaImageCollections)) {
-      if (key.toLowerCase().trim() === lowercaseVillaName) {
-        return imageArray;
-      }
-    }
-
-    // Partial match (for villas with slightly different names)
-    for (const [key, imageArray] of Object.entries(villaImageCollections)) {
-      if (lowercaseVillaName.includes(key.toLowerCase()) ||
-        key.toLowerCase().includes(lowercaseVillaName)) {
-        return imageArray;
-      }
-    }
-
-    // Check for specific keywords in names
-    const nameKeywords = {
-      "hermes": "Hermes Villa 4Bhk",
-      "rooftop": "Rooftop Villa 2Bhk",
-      "ram new": "Ram New Water Villa 5Bhk",
-      "new ram": "Ram New Water Villa 5Bhk",
-      "ramnew": "Ram New Water Villa 5Bhk",
-      "opal": "Opal Villa",
-      "amrith": "Amrith Palace",
-      "palace": "Amrith Palace",
-      "east coast": "East Coast Villa",
-      "eastcoast": "East Coast Villa",
-      "ram water": "Ram Water Villa",
-      "ramwater": "Ram Water Villa",
-      "empire": "Empire Anand Villa Samudra",
-      "anand": "Empire Anand Villa Samudra",
-      "samudra": "Empire Anand Villa Samudra",
-      "lavish villa 1": "Lavish Villa I",
-      "lavish villa i": "Lavish Villa I",
-      "lavish villa 2": "Lavish Villa II",
-      "lavish villa ii": "Lavish Villa II",
-      "lavish villa 3": "Lavish Villa III",
-      "lavish villa iii": "Lavish Villa III"
-    };
-
-    for (const [keyword, villaKey] of Object.entries(nameKeywords)) {
-      if (lowercaseVillaName.includes(keyword)) {
-        return villaImageCollections[villaKey];
-      }
-    }
-
-    // Return null if no match found
-    return null;
-  };
-
   // Fetch properties from backend
   useEffect(() => {
-    const fetchProperties = async () => {
+    const fetchProperties = async (force = false) => {
+      reloadRef.current = () => fetchProperties(true);
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch(`${API_BASE_URL}/api/villas`);
-        if (!res.ok) throw new Error("Failed to load properties");
-        const data = await res.json();
-        console.log("API Response data:", data);
+        const data = await fetchVillasCached(force);
+        
 
         const villaList = Array.isArray(data) ? data : (data.villas || data.data || []);
 
@@ -402,8 +435,10 @@ export const FeaturedDestination = () => {
           let featuredImage = null;
 
           images = getVillaImages(villa);
-          featuredImage = images[0] || null;
+          featuredImage = images[0] ? storageThumbUrl(images[0]) : null;
 
+          const isOpalPrice = (villa.name || "").trim().toLowerCase() === "opal villa";
+          const displayPrice = isOpalPrice ? 40000 : Number(villa.price) || 0;
           return {
             id: villa.id || villa._id || `villa-${idx}`,
             _id: villa._id || villa.id || `villa-${idx}`,
@@ -413,10 +448,10 @@ export const FeaturedDestination = () => {
             guests: Number(villa.guests) || 0,
             rooms: Number(villa.bedrooms) || 0,
             baths: Number(villa.bathrooms) || 0,
-            price: Number(villa.price) || 0,
-            weekdayPrice: Number(villa.weekdayPrice) || Number(villa.price) || 0,
-            weekendPrice: Number(villa.weekendPrice) || Number(villa.weekendprice) || 0,
-            formattedPrice: villa.price ? `₹${Number(villa.price).toLocaleString()}` : "Price on request",
+            price: displayPrice,
+            weekdayPrice: isOpalPrice ? 40000 : Number(villa.weekdayPrice) || Number(villa.price) || 0,
+            weekendPrice: isOpalPrice ? 45000 : Number(villa.weekendPrice) || Number(villa.weekendprice) || 0,
+            formattedPrice: displayPrice ? `₹${displayPrice.toLocaleString("en-IN")}` : "Price on request",
             featuredImage: featuredImage, // Single image for carousel
             images: images, // All images for detail view
             bestRated: Number(villa.rating) >= 4.5,
@@ -430,10 +465,9 @@ export const FeaturedDestination = () => {
         setProperties(processedProperties);
       } catch (err) {
         console.error("Error fetching villas:", err);
-        setError('Failed to load properties');
-
-        // Create fallback properties using our image collections
-        createFallbackProperties();
+        // No fabricated fallback properties on outage: keep any previously
+        // loaded properties and show the error + Retry below.
+        setError("We couldn't load villas right now. Please try again in a moment.");
       } finally {
         setLoading(false);
       }
@@ -441,42 +475,6 @@ export const FeaturedDestination = () => {
 
     fetchProperties();
   }, []);
-
-  // Function to create fallback properties if API fails
-  const createFallbackProperties = () => {
-    try {
-      console.log("Creating fallback properties");
-
-      // Create fallback properties using our predefined image collections
-      const fallbackProperties = Object.entries(villaImageCollections).map(([name, images], index) => {
-        return {
-          id: `fallback-villa-${index}`,
-          _id: `fallback-${index}`,
-          name: name,
-          // Shown only if the villas request fails. Names and photos are ours;
-          // price, rating and occupancy are left unknown rather than randomised.
-          location: "",
-          rating: 0,
-          guests: 0,
-          rooms: 0,
-          baths: 0,
-          price: 0,
-          formattedPrice: "Price on request",
-          featuredImage: images[0], // First image as featured
-          images: images, // All images for detail view
-          bestRated: false,
-          category: "Luxury",
-          amenities: [],
-          description: "",
-          type: "VILLA"
-        };
-      });
-
-      setProperties(fallbackProperties);
-    } catch (fallbackError) {
-      console.error("Even fallback creation failed:", fallbackError);
-    }
-  };
 
   // Handler for View Details button - navigate to villa/:id with all images
   const handleViewDetails = (property) => {
@@ -499,7 +497,7 @@ export const FeaturedDestination = () => {
       type: property.type
     };
 
-    console.log("Navigating to villa details with data:", villaData);
+    
 
     // Navigate to villa details page
     navigate(`/villa/${villaId}`, {
@@ -517,9 +515,9 @@ export const FeaturedDestination = () => {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5 }}
         >
-          <h1 className="text-3xl font-bold text-amber-800 mb-2 flex items-center justify-center">
+          <h2 className="text-2xl sm:text-3xl font-bold text-amber-800 mb-2 flex items-center justify-center">
             Featured Properties
-          </h1>
+          </h2>
           <div className="flex justify-center">
             <motion.div
               className="h-1.5 bg-gradient-to-r from-yellow-600 to-yellow-400 rounded-full"
@@ -538,15 +536,26 @@ export const FeaturedDestination = () => {
         )}
 
         {error && (
-          <div className="bg-amber-50 text-amber-800 p-4 rounded-lg mb-6 text-center border border-amber-200">
-            {error}
+          <div className="bg-amber-50 text-amber-800 p-4 rounded-lg mb-6 text-center border border-amber-200" role="alert">
+            {error}{" "}
+            <button type="button" onClick={() => reloadRef.current?.()} className="font-semibold underline underline-offset-2 hover:text-amber-900">
+              Retry
+            </button>
           </div>
         )}
 
+        {!loading && !error && properties.length === 0 && (
+          <div className="text-center text-gray-500 py-10">No properties are available right now. Please check back soon.</div>
+        )}
+
         {/* Carousel Container */}
-        {!loading && !error && properties.length > 0 && (
+        {!loading && properties.length > 0 && (
           <div
             className="relative overflow-hidden rounded-2xl shadow-lg"
+            onMouseEnter={() => { autoplayPausedRef.current = true }}
+            onMouseLeave={() => { autoplayPausedRef.current = false }}
+            onFocus={() => { autoplayPausedRef.current = true }}
+            onBlur={() => { autoplayPausedRef.current = false }}
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
@@ -573,7 +582,7 @@ export const FeaturedDestination = () => {
                       repeatType: "reverse"
                     }}
                   >
-                    <span className="text-lg">👆</span>
+                    <MoveHorizontal className="w-4 h-4" />
                     <span className="text-sm font-medium">Swipe to explore</span>
                   </motion.div>
                 </motion.div>
@@ -626,13 +635,16 @@ export const FeaturedDestination = () => {
                           animate={{ scale: 1 }}
                           transition={{ duration: 0.7 }}
                           onError={(e) => {
-                            e.currentTarget.style.visibility = "hidden";
+                            if (e.currentTarget.dataset.fbk) return;
+                            e.currentTarget.dataset.fbk = "1";
+                            e.currentTarget.src = "/placeholder.svg";
                           }}
                         />
 
                         {/* Rating Badge */}
                         <motion.div
                           className="absolute top-3 sm:top-5 left-3 sm:left-5 bg-black/50 backdrop-blur-md rounded-full px-2.5 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1 shadow-lg border border-white/20"
+                          style={{ display: property.rating > 0 ? undefined : "none" }}
                           initial={{ opacity: 0, y: -20 }}
                           animate={{ opacity: 1, y: 0 }}
                           transition={{ delay: 0.2 }}
@@ -643,6 +655,9 @@ export const FeaturedDestination = () => {
 
                         {/* Heart Button */}
                         <motion.button
+                          type="button"
+                          aria-label={favIds.has(String(property.id || property._id || "")) ? "Remove from favorites" : "Save to favorites"}
+                          onClick={(e) => handleFavorite(e, property)}
                           className="absolute top-3 sm:top-5 right-3 sm:right-5 bg-black/50 backdrop-blur-md rounded-full p-2 sm:p-2.5 shadow-lg border border-white/20 cursor-pointer"
                           initial={{ opacity: 0, y: -20 }}
                           animate={{ opacity: 1, y: 0 }}
@@ -650,7 +665,7 @@ export const FeaturedDestination = () => {
                           whileHover={{ scale: 1.1 }}
                           whileTap={{ scale: 0.9 }}
                         >
-                          <Heart className="w-4 h-4 text-white hover:text-red-500 transition-colors" />
+                          <Heart className={favIds.has(String(property.id || property._id || "")) ? "w-4 h-4 text-red-500 fill-red-500" : "w-4 h-4 text-white"} />
                         </motion.button>
 
                         {/* Property details - Ultra-Transparent Glass Card */}
@@ -690,6 +705,7 @@ export const FeaturedDestination = () => {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-3 text-xs sm:text-sm">
+{property.location && (
                             <motion.div
                               className="flex items-center gap-1.5 text-amber-300 font-medium"
                               initial={{ opacity: 0, y: 15 }}
@@ -699,15 +715,22 @@ export const FeaturedDestination = () => {
                               <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
                               <span>{property.location}</span>
                             </motion.div>
+                            )}
 
-                            <motion.p
-                              className="text-gray-100 font-normal text-[11px] sm:text-xs md:text-sm"
-                              initial={{ opacity: 0, y: 15 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{ delay: 0.55 }}
-                            >
-                              • Up to {property.guests} Guests • {property.rooms} Rooms • {property.baths} Baths
-                            </motion.p>
+                            {(property.guests > 0 || property.rooms > 0 || property.baths > 0) && (
+                              <motion.p
+                                className="text-gray-100 font-normal text-[11px] sm:text-xs md:text-sm"
+                                initial={{ opacity: 0, y: 15 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{ delay: 0.55 }}
+                              >
+                                {[
+                                  property.guests > 0 ? `Up to ${property.guests} Guests` : null,
+                                  property.rooms > 0 ? `${property.rooms} Rooms` : null,
+                                  property.baths > 0 ? `${property.baths} Baths` : null,
+                                ].filter(Boolean).join(" • ")}
+                              </motion.p>
+                            )}
                           </div>
 
                           <motion.div
@@ -717,10 +740,22 @@ export const FeaturedDestination = () => {
                             transition={{ delay: 0.6 }}
                           >
                             <div>
-                              <div className="flex items-baseline gap-1">
-                                <span className="text-lg sm:text-2xl md:text-3xl font-extrabold text-amber-400">
-                                  {property.formattedPrice || `₹${property.price.toLocaleString()}`}
-                                </span>
+                              <div className="flex items-baseline gap-1 flex-wrap">
+                                {offerPriceForProperty(property) > 0 ? (
+                                  <>
+                                    <span className="text-sm sm:text-lg font-semibold text-white/60 line-through">
+                                      {property.formattedPrice || `₹${property.price.toLocaleString()}`}
+                                    </span>
+                                    <span className="text-lg sm:text-2xl md:text-3xl font-extrabold text-green-300">
+                                      ₹{offerPriceForProperty(property).toLocaleString("en-IN")}
+                                    </span>
+                                    <span className="align-middle text-[10px] font-semibold text-green-700 bg-green-100 border border-green-300 rounded px-1 py-0.5">Offer</span>
+                                  </>
+                                ) : (
+                                  <span className="text-lg sm:text-2xl md:text-3xl font-extrabold text-amber-400">
+                                    {property.formattedPrice || `₹${property.price.toLocaleString()}`}
+                                  </span>
+                                )}
                               </div>
                               <p className="text-[10px] sm:text-xs text-gray-200 font-medium">Per Night + Taxes</p>
                             </div>
@@ -752,6 +787,8 @@ export const FeaturedDestination = () => {
           {properties.map((_, index) => (
             <motion.button
               key={index}
+              aria-label={`Go to property ${index + 1}`}
+              aria-current={activeIndex === index ? "true" : undefined}
               onClick={() => setActiveIndex(index)}
               className="relative h-2 rounded-full transition-all"
               animate={{

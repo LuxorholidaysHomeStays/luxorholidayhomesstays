@@ -22,7 +22,7 @@ const imageMap = {
 
 // Function to get image from filename
 export const getImageByFilename = (filename) => {
-  console.log(`Getting image for filename: ${filename}`);
+  
   
   // Handle case where image path contains directories
   const simpleFilename = filename.split('/').pop();

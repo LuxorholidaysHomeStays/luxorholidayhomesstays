@@ -1,46 +1,86 @@
 // Frontend component (React)
-import React, { useState } from 'react';
-import Title from './Title';
+import React, { useState, useRef, useEffect } from 'react';
 import { API_BASE_URL } from "../config/api";
-import { getRateLimitMessage } from "../utils/apiClient";
+import { getRateLimitMessage, friendlyErrorMessage } from "../utils/apiClient";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const NewsLetter = () => {
 const [email, setEmail] = useState('');
 const [message, setMessage] = useState('');
 const [status, setStatus] = useState(''); // 'success', 'error', or ''
 const [loading, setLoading] = useState(false);
+const mountedRef = useRef(true);
+const submitLockRef = useRef(false);
+const abortRef = useRef(null);
+
+useEffect(() => {
+  mountedRef.current = true;
+  return () => {
+    mountedRef.current = false;
+    if (abortRef.current) abortRef.current.abort();
+  };
+}, []);
+
+const handleEmailChange = (e) => {
+  setEmail(e.target.value);
+  if (message) {
+    setMessage('');
+    setStatus('');
+  }
+};
 
 const handleSubscribe = async (e) => {
 e.preventDefault();
-// Simple validation
-if (!email || !email.includes('@')) {
+// Guard against double-click / Enter while a request is in flight.
+if (submitLockRef.current || loading) return;
+
+const trimmedEmail = email.trim();
+if (!trimmedEmail || !EMAIL_PATTERN.test(trimmedEmail)) {
 setMessage('Please enter a valid email address');
 setStatus('error');
 return;
 }
+
+submitLockRef.current = true;
 setLoading(true);
+if (abortRef.current) abortRef.current.abort();
+const controller = new AbortController();
+abortRef.current = controller;
 try {
 const response = await fetch(`${API_BASE_URL}/api/newsletter/subscribe`, {
 method: 'POST',
 headers: {
 'Content-Type': 'application/json',
 },
-body: JSON.stringify({ email }),
+body: JSON.stringify({ email: trimmedEmail }),
+signal: controller.signal,
 });
 const data = await response.json().catch(() => ({}));
+if (!mountedRef.current) return;
 if (response.ok) {
-setMessage(data.message);
+setMessage(data.message || 'Thank you for subscribing!');
 setStatus('success');
 setEmail('');
 } else {
-setMessage(getRateLimitMessage(response, data, 'Subscription failed. Please try again.'));
+const serverMessage = [data?.error, data?.message].find((m) => typeof m === 'string' && m.trim());
+setMessage(
+response.status === 429
+? getRateLimitMessage(response, data, 'Too many attempts. Please try again later.')
+: response.status >= 500
+? 'Subscription failed. Please try again.'
+: (serverMessage && serverMessage.length <= 160 ? serverMessage : 'Subscription failed. Please try again.')
+);
 setStatus('error');
 }
 } catch (error) {
-setMessage('Network error. Please try again later.');
+if (!mountedRef.current || error?.name === 'AbortError') return;
+setMessage(friendlyErrorMessage(error, 'Subscription failed. Please try again.'));
 setStatus('error');
 } finally {
-setLoading(false);
+submitLockRef.current = false;
+if (abortRef.current === controller) abortRef.current = null;
+if (mountedRef.current) setLoading(false);
 }
 };
 
@@ -56,15 +96,18 @@ return (
       </p>
     </div>
 
-    <form onSubmit={handleSubscribe} className="w-full flex flex-col items-center animate-slide-up">
+    <form onSubmit={handleSubscribe} noValidate className="w-full flex flex-col items-center animate-slide-up">
       <div className="flex flex-col md:flex-row items-center justify-center gap-2 md:gap-4 mt-3 md:mt-6 w-full max-w-md">
         <input
           type="email"
+          name="newsletter-email"
+          autoComplete="email"
+          aria-label="Email address for newsletter"
+          maxLength={254}
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={handleEmailChange}
           className="bg-gray-50 px-3 py-2 md:py-3 border border-gray-300 rounded-lg outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37]/20 transition-all w-full text-gray-800 placeholder-gray-400 text-xs md:text-base"
           placeholder="Enter your email"
-          required
         />
         <button
           type="submit"
@@ -78,9 +121,11 @@ return (
         </button>
       </div>
       {message && (
-        <div className={`mt-2 md:mt-4 px-2.5 py-1.5 md:px-4 md:py-3 rounded-lg ${
-          status === 'success' 
-            ? 'bg-amber-50 text-amber-800 border border-amber-200 animate-fade-in' 
+        <div
+          role={status === 'error' ? 'alert' : 'status'}
+          className={`mt-2 md:mt-4 px-2.5 py-1.5 md:px-4 md:py-3 rounded-lg ${
+          status === 'success'
+            ? 'bg-amber-50 text-amber-800 border border-amber-200 animate-fade-in'
             : 'bg-red-50 text-red-700 border border-red-200 animate-fade-in'
         }`}>
           <div className="text-xs md:text-base">{message}</div>
@@ -93,7 +138,7 @@ return (
   </div>
 
   {/* Add the CSS animations */}
-  <style jsx>{`
+  <style>{`
     @keyframes gradient-shift {
       0% { background-position: 0% 50%; }
       50% { background-position: 100% 50%; }

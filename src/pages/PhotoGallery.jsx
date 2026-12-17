@@ -1,6 +1,9 @@
-import { useState, useEffect } from "react"
-import { ChevronLeft, X, ArrowDown } from "lucide-react"
+import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react"
+import { ChevronLeft, ChevronRight, X } from "lucide-react"
 import { useNavigate, useParams, useLocation } from "react-router-dom"
+import { API_BASE_URL } from "../config/api"
+import { withCoverFirst, storageThumbUrl } from "../utils/villaImageUtils"
+import { useServerRecovery } from "../context/ServerStatusContext"
 
 // Props are documented here for reference:
 // images?: string[]
@@ -376,21 +379,136 @@ opal22,
 ],
 }
 
+const EMPTY_GALLERY_IMAGES = []
+const escapeRegExpForGallery = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const normalizeVillaKey = (name) =>
+  String(name || "")
+    .toLowerCase()
+    .trim()
+    .replace(/\biii\b/g, "3")
+    .replace(/\bii\b/g, "2")
+    .replace(/\bi\b/g, "1")
+const findVillaByName = (list, name) => {
+  const n = normalizeVillaKey(name)
+  if (!n) return null
+  const exact = list.find((v) => normalizeVillaKey(v.name) === n)
+  if (exact) return exact
+  return list.find((v) => {
+    const vn = normalizeVillaKey(v.name)
+    return new RegExp(`(?<![a-z0-9])${escapeRegExpForGallery(vn)}(?![a-z0-9])`).test(n)
+      || new RegExp(`(?<![a-z0-9])${escapeRegExpForGallery(n)}(?![a-z0-9])`).test(vn)
+  }) || null
+}
+
+const safeDecodeParam = (value) => {
+  if (!value) return ""
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return String(value)
+  }
+}
+
 const PhotoGallery = ({ images: propImages, villaName: propVillaName, isOpen, onClose, backTo, villa }) => {
 const navigate = useNavigate()
 const { villaname } = useParams()
 const location = useLocation()
 
-const [isLoading, setIsLoading] = useState(true)
 const [selectedImageIndex, setSelectedImageIndex] = useState(0)
-const [viewMode, setViewMode] = useState("gallery")
+const [lightboxIndex, setLightboxIndex] = useState(null)
 const [sourceRoute, setSourceRoute] = useState("")
 
 // If component is used as modal (with props), use those, otherwise use URL params
 const isModal = propImages && propVillaName && isOpen !== undefined
 
-// Decode villa name from URL
-const decodedVillaName = decodeURIComponent(villaname || "")
+// Decode villa name from URL. useParams already decodes once, and a malformed
+// percent sequence (e.g. /photogallery/%E0%A4%A) must not blank the page.
+const decodedVillaName = safeDecodeParam(villaname || "")
+
+// DB/Supabase-first: fetch this villa's stored images (cover = order 1)
+const [apiImages, setApiImages] = useState(null)
+// idle | loading | done | notfound | error. "done" means the villa was found
+// (possibly with zero images); "notfound" means no DB match for this name.
+const [apiStatus, setApiStatus] = useState(() => (isModal ? "done" : "loading"))
+const apiImagesAliveRef = useRef(true)
+const lightboxTriggerRef = useRef(null)
+const lightboxCloseRef = useRef(null)
+
+// The Navbar is fixed and its height changes between breakpoints and when the
+// logo/fonts settle. Measuring it keeps this full-screen page flush beneath the
+// bar instead of hiding its own Back/Close row under it.
+const [navHeight, setNavHeight] = useState(0)
+useLayoutEffect(() => {
+  const measure = () => {
+    const nav = document.querySelector("nav")
+    if (nav) {
+      const h = Math.round(nav.getBoundingClientRect().height)
+      setNavHeight((prev) => (prev === h ? prev : h))
+    }
+  }
+  measure()
+  window.addEventListener("resize", measure)
+  const nav = document.querySelector("nav")
+  let observer
+  if (nav && typeof ResizeObserver !== "undefined") {
+    observer = new ResizeObserver(measure)
+    observer.observe(nav)
+  }
+  return () => {
+    window.removeEventListener("resize", measure)
+    if (observer) observer.disconnect()
+  }
+}, [])
+
+useEffect(() => {
+  apiImagesAliveRef.current = true
+  return () => { apiImagesAliveRef.current = false }
+}, [])
+
+const loadApiImages = () => {
+  if (isModal) return
+  if (!decodedVillaName) {
+    setApiStatus("notfound")
+    return
+  }
+  setApiStatus("loading")
+  fetch(`${API_BASE_URL}/api/villas`)
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error("fetch failed"))))
+    .then((j) => {
+      if (!apiImagesAliveRef.current) return
+      const list = j.villas || j.data || []
+      const found = findVillaByName(list, decodedVillaName)
+      if (found) {
+        setApiImages(withCoverFirst(found.images || [], found.mainImage))
+        setApiStatus("done")
+      } else {
+        setApiImages(null)
+        setApiStatus("notfound")
+      }
+    })
+    .catch(() => {
+      if (apiImagesAliveRef.current) setApiStatus((s) => (s === "loading" ? "error" : s))
+    })
+}
+
+useEffect(() => {
+  if (!isModal) loadApiImages()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [decodedVillaName, isModal])
+
+// A hung request (offline, stalled proxy) must not leave a spinner forever.
+useEffect(() => {
+  if (apiStatus !== "loading") return undefined
+  const timer = setTimeout(() => {
+    setApiStatus((s) => (s === "loading" ? "error" : s))
+  }, 8000)
+  return () => clearTimeout(timer)
+}, [apiStatus])
+
+// Server recovery: retry the DB lookup if it failed at first load.
+useServerRecovery(() => {
+  if (apiStatus !== "done") loadApiImages()
+})
 
 // Store source route when component mounts
 useEffect(() => {
@@ -402,77 +520,69 @@ useEffect(() => {
     if (location.state?.from) {
       setSourceRoute(location.state.from)
     } else {
-      // Default to allrooms route with the villa name as parameter if no specific source
+      // Default to the villa listing if no specific source is known
       setSourceRoute(`/`)
     }
   }
 }, [location.state, villaname, isModal, backTo])
 
-// Get images from props (modal) or location state or villa collections
-const getVillaImages = () => {
-  // If modal usage, use prop images
-  if (isModal && propImages) {
-    return propImages
-  }
+// Resolve the static local collection for this villa name, if one exists.
+const normalizedVillaName = normalizeVillaKey(decodedVillaName)
+const staticCollectionKey = normalizedVillaName
+  ? Object.keys(villaImageCollections).find((key) => normalizeVillaKey(key) === normalizedVillaName) ||
+    Object.keys(villaImageCollections).find((key) => {
+      const nk = normalizeVillaKey(key)
+      return new RegExp(`(?<![a-z0-9])${escapeRegExpForGallery(nk)}(?![a-z0-9])`).test(normalizedVillaName)
+        || new RegExp(`(?<![a-z0-9])${escapeRegExpForGallery(normalizedVillaName)}(?![a-z0-9])`).test(nk)
+    })
+  : null
+const staticImages = staticCollectionKey ? villaImageCollections[staticCollectionKey] : EMPTY_GALLERY_IMAGES
+const stateImages = Array.isArray(location.state?.images) ? location.state.images : EMPTY_GALLERY_IMAGES
 
-  // First check if we have images passed directly via location state
-  if (location.state?.images) {
-    return location.state.images
-  }
-
-  // Try to match villa name with collections
-  const matchedCollection = Object.keys(villaImageCollections).find(
-    (key) =>
-      key.toLowerCase().includes(decodedVillaName.toLowerCase()) ||
-      decodedVillaName.toLowerCase().includes(key.toLowerCase()),
-  )
-
-  if (matchedCollection) {
-    return villaImageCollections[matchedCollection]
-  }
-
-  // Default fallback
-  return villaImageCollections["Empire Anand Villa Samudra"]
-}
-
-const images = getVillaImages()
-const villaName = isModal ? propVillaName : (location.state?.villaName || decodedVillaName)
+// Get images from props (modal), location state, DB/Supabase, or local
+// collections. No default villa: an unmatched name honestly yields an empty
+// gallery, never another villa's photos mislabelled as this one's.
+const images = useMemo(() => (
+  isModal
+    ? (propImages || EMPTY_GALLERY_IMAGES)
+    : (stateImages.length > 0
+      ? stateImages
+      : (apiImages && apiImages.length > 0 ? apiImages : staticImages))
+), [isModal, propImages, stateImages, apiImages, staticImages])
+const villaName = isModal ? propVillaName : (location.state?.villaName || decodedVillaName || "Villa")
+const isKnownVilla = Boolean(isModal || staticCollectionKey || apiStatus === "done" || stateImages.length > 0)
 
 useEffect(() => {
-setSelectedImageIndex(0)
+  setSelectedImageIndex(0)
+  setLightboxIndex(null)
 }, [images])
 
+// Clean up body styles when unmounting, restoring whatever was there before.
 useEffect(() => {
-if (images.length > 0) {
-setIsLoading(true)
-const timer = setTimeout(() => {
-setIsLoading(false)
-}, 800)
-return () => clearTimeout(timer)
-}
-}, [images])
-
-// Add this effect to clean up body styles when unmounting
-useEffect(() => {
+  const previous = {
+    overflow: document.body.style.overflow,
+    position: document.body.style.position,
+    top: document.body.style.top,
+    width: document.body.style.width,
+  }
   // When component mounts, prevent scrolling on the body
   document.body.style.overflow = 'hidden';
-  
+
   // When component unmounts, restore scrolling
   return () => {
-    document.body.style.overflow = '';
-    document.body.style.position = '';
-    document.body.style.top = '';
-    document.body.style.width = '';
+    // In modal mode the page that opened us owns its own scroll lock and
+    // clears it in its close handler; restoring our captured "hidden" value
+    // would re-lock the listing after the modal is gone.
+    document.body.style.overflow = isModal ? '' : previous.overflow;
+    document.body.style.position = previous.position;
+    document.body.style.top = previous.top;
+    document.body.style.width = previous.width;
   };
+  // Mount-only: the scroll lock should not re-capture on prop changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
 }, []);
 
 const handleBackClick = () => {
-  // Restore body scroll before navigating
-  document.body.style.overflow = '';
-  document.body.style.position = '';
-  document.body.style.top = '';
-  document.body.style.width = '';
-  
   if (isModal && onClose) {
     // For modal usage, call the onClose callback
     onClose()
@@ -487,42 +597,98 @@ const handleBackClick = () => {
   }
 }
 
-const getGalleryRows = (imgs) => {
-if (!Array.isArray(imgs) || imgs.length === 0) return []
+const closeLightbox = () => {
+  setLightboxIndex(null)
+  const trigger = lightboxTriggerRef.current
+  lightboxTriggerRef.current = null
+  if (trigger && typeof trigger.focus === "function") {
+    // Return keyboard users to the photo they opened.
+    setTimeout(() => trigger.focus(), 0)
+  }
+}
+
+const openLightbox = (idx, triggerEl) => {
+  if (!images[idx]) return
+  lightboxTriggerRef.current = triggerEl || null
+  setSelectedImageIndex(idx)
+  setLightboxIndex(idx)
+}
+
+const stepLightbox = (delta) => {
+  if (images.length === 0) return
+  setLightboxIndex((prev) => {
+    if (prev === null) return prev
+    const next = (prev + delta + images.length) % images.length
+    setSelectedImageIndex(next)
+    return next
+  })
+}
+
+// Escape closes the lightbox first (or leaves the page when it is closed);
+// arrow keys browse photos while the lightbox is open.
+useEffect(() => {
+  const onKey = (e) => {
+    if (lightboxIndex !== null) {
+      if (e.key === "Escape") { e.preventDefault(); closeLightbox(); return }
+      if (e.key === "ArrowRight") { e.preventDefault(); stepLightbox(1); return }
+      if (e.key === "ArrowLeft") { e.preventDefault(); stepLightbox(-1); return }
+      return
+    }
+    if (e.key === "Escape") handleBackClick()
+  };
+  window.addEventListener("keydown", onKey);
+  return () => window.removeEventListener("keydown", onKey);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [lightboxIndex, isModal, onClose, sourceRoute, images.length]);
+
+useEffect(() => {
+  if (lightboxIndex !== null && lightboxCloseRef.current) {
+    lightboxCloseRef.current.focus()
+  }
+}, [lightboxIndex]);
+
+const getGalleryRows = (imgCount) => {
+if (!imgCount) return []
 
 const rows = []
 let i = 0
 let big = true
 
-while (i < imgs.length) {
+while (i < imgCount) {
 if (big) {
-rows.push([imgs[i]])
+rows.push([i])
 i += 1
 } else {
-const remainingImages = imgs.slice(i, i + 3)
-if (remainingImages.length > 0) {
-rows.push(remainingImages)
-}
-i += 3
+const row = []
+for (let k = 0; k < 3 && i < imgCount; k++, i++) row.push(i)
+if (row.length > 0) rows.push(row)
 }
 big = !big
 }
 return rows
 }
 
-const galleryRows = getGalleryRows(images)
+const galleryRows = getGalleryRows(images.length)
+
+const showLoading = images.length === 0 && apiStatus === "loading"
+const showLoadError = images.length === 0 && apiStatus === "error"
+const showEmpty = images.length === 0 && !showLoading && !showLoadError
+const showUnknownVilla = showEmpty && !isKnownVilla
 
 // If not open (modal usage), don't render
 if (isModal && !isOpen) {
-  return null
+return null
 }
 
 const content = (
-<div className={`fixed top-[3rem] md:top-[4rem] left-0 right-0 bottom-0 bg-white z-50 flex flex-col ${viewMode === "split" ? "h-[50vh]" : ""}`}>
+<div
+  className={`fixed left-0 right-0 bottom-0 bg-white flex flex-col ${lightboxIndex !== null ? "z-[70]" : "z-40"}`}
+  style={navHeight ? { top: `${navHeight}px` } : undefined}
+>
 {/* Header */}
 <div className="w-full bg-white border-b border-gray-200 shadow-sm">
-  <div className="max-w-7xl mx-auto flex items-center justify-between p-4 md:px-8">
-    <div>
+  <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 p-4 md:px-8">
+    <div className="shrink-0">
       <button
         onClick={handleBackClick}
         className="flex items-center gap-2 text-gray-700 hover:text-[#D4AF37] font-medium transition-colors"
@@ -531,10 +697,10 @@ const content = (
         <span>Back</span>
       </button>
     </div>
-    <div className="text-center flex-1">
-      <h2 className="text-lg md:text-xl font-bold text-gray-900">{villaName} Photos</h2>
+    <div className="text-center flex-1 min-w-0 px-1">
+      <h2 className="text-lg md:text-xl font-bold text-gray-900 break-words">{villaName} Photos</h2>
     </div>
-    <div className="flex items-center gap-4">
+    <div className="flex items-center gap-4 shrink-0">
       <button
         onClick={handleBackClick}
         className="flex items-center gap-2 text-gray-700 hover:text-[#D4AF37] font-medium transition-colors"
@@ -547,13 +713,47 @@ const content = (
 </div>
 
 {/* Main Content Area */}
-<div className="flex-1 overflow-y-auto bg-gray-50 pb-12">
+<div className="flex-1 overflow-y-auto overscroll-contain bg-gray-50 pb-12">
   <div className="max-w-7xl mx-auto p-4 sm:p-6 md:p-8">
-    {isLoading ? (
+    {showLoading ? (
       <div className="flex items-center justify-center h-[60vh]">
-        <div className="text-center text-gray-900">
+        <div className="text-center text-gray-900" role="status">
           <div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-[#D4AF37] mx-auto mb-4"></div>
           <p className="text-lg font-medium">Loading photos...</p>
+        </div>
+      </div>
+    ) : showLoadError ? (
+      <div className="flex items-center justify-center h-[60vh]">
+        <div className="text-center max-w-md px-2" role="alert">
+          <p className="text-lg font-medium text-gray-900">We couldn't load these photos right now.</p>
+          <p className="mt-2 text-sm text-gray-600">Please check your connection and try again.</p>
+          <button
+            type="button"
+            onClick={loadApiImages}
+            className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#D4AF37] hover:bg-[#E5C048] px-6 py-2 font-semibold text-black transition-colors"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    ) : showEmpty ? (
+      <div className="flex items-center justify-center h-[60vh]">
+        <div className="text-center max-w-md px-2" role="status">
+          <p className="text-lg font-medium text-gray-900">
+            {showUnknownVilla
+              ? `We couldn't find a villa called “${villaName}”.`
+              : "No photos available for this villa yet."}
+          </p>
+          {showUnknownVilla && (
+            <p className="mt-2 text-sm text-gray-600">No photos available for this villa yet.</p>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#D4AF37] hover:bg-[#E5C048] px-6 py-2 font-semibold text-black transition-colors"
+          >
+            Browse villas
+          </button>
         </div>
       </div>
     ) : (
@@ -565,14 +765,19 @@ const content = (
               // Big Featured Image
               <div
                 className={`w-full relative cursor-pointer bg-white rounded-2xl shadow-md overflow-hidden hover:shadow-xl transition-all duration-300 group ${
-                  selectedImageIndex === rowIdx * 4 ? "ring-4 ring-[#D4AF37]" : ""
+                  selectedImageIndex === row[0] ? "ring-4 ring-[#D4AF37]" : ""
                 }`}
                 style={{ minHeight: "480px", maxHeight: "720px" }}
-                onClick={() => setSelectedImageIndex(rowIdx * 4)}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selectedImageIndex === row[0]}
+                aria-label={`View photo ${row[0] + 1} of ${villaName}`}
+                onClick={(e) => openLightbox(row[0], e.currentTarget)}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openLightbox(row[0], e.currentTarget) } }}
               >
                 <img
-                  src={row[0] || "/placeholder.svg"}
-                  alt={`${villaName} ${rowIdx * 4 + 1}`}
+                  src={storageThumbUrl(images[row[0]]) || "/placeholder.svg"}
+                  alt={`${villaName} ${row[0] + 1}`}
                   loading="eager"
                   className="w-full h-[480px] md:h-[680px] object-cover group-hover:scale-102 transition-transform duration-300"
                   onError={(e) => {
@@ -581,12 +786,12 @@ const content = (
                     target.src = "/placeholder.svg"
                   }}
                 />
-                {selectedImageIndex === rowIdx * 4 && <div className="absolute inset-0 bg-[#D4AF37]/10"></div>}
+                {selectedImageIndex === row[0] && <div className="absolute inset-0 bg-[#D4AF37]/10"></div>}
               </div>
             ) : (
               // Three Large Thumbnail Images
-              row.map((img, idx) => {
-                const imgIdx = rowIdx * 4 - 3 + idx
+              row.map((imgIdx) => {
+                const img = images[imgIdx]
                 return (
                   <div
                     key={imgIdx}
@@ -594,10 +799,15 @@ const content = (
                       selectedImageIndex === imgIdx ? "ring-4 ring-[#D4AF37]" : ""
                     }`}
                     style={{ minHeight: "240px", maxHeight: "360px" }}
-                    onClick={() => setSelectedImageIndex(imgIdx)}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selectedImageIndex === imgIdx}
+                    aria-label={`View photo ${imgIdx + 1} of ${villaName}`}
+                    onClick={(e) => openLightbox(imgIdx, e.currentTarget)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openLightbox(imgIdx, e.currentTarget) } }}
                   >
                     <img
-                      src={img || "/placeholder.svg"}
+                      src={storageThumbUrl(img) || "/placeholder.svg"}
                       alt={`${villaName} ${imgIdx + 1}`}
                       loading="lazy"
                       className="w-full h-64 md:h-80 object-cover group-hover:scale-105 transition-transform duration-300"
@@ -615,15 +825,10 @@ const content = (
           </div>
         ))}
 
-        {/* Image counter */}
-        <div className="text-center font-medium text-gray-600 text-sm py-4">
-          {selectedImageIndex + 1} of {images.length} photos
-        </div>
-
-        {/* No images message */}
-        {images.length <= 1 && images[0] === "/placeholder.svg" && (
-          <div className="text-center py-10">
-            <p className="text-gray-500">No photos available for this property.</p>
+                {/* Image counter */}
+        {images.length > 0 && (
+          <div className="text-center font-medium text-gray-600 text-sm py-4">
+            {selectedImageIndex + 1} of {images.length} photos
           </div>
         )}
       </div>
@@ -631,17 +836,64 @@ const content = (
   </div>
 </div>
 
-{/* Bottom action bar */}
-{viewMode === "split" && (
-<div className="absolute bottom-0 left-0 right-0 bg-black/70 text-white p-4 text-center backdrop-blur-sm">
-Scroll down to see villa details
-</div>
+{/* Full-screen photo viewer: thumbnails and the big tiles open it. */}
+{lightboxIndex !== null && images[lightboxIndex] && (
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label={`${villaName} photo viewer`}
+    className="fixed inset-0 z-[60] flex items-center justify-center bg-black/95 p-4"
+    onClick={(e) => { if (e.target === e.currentTarget) closeLightbox() }}
+  >
+    <button
+      ref={lightboxCloseRef}
+      type="button"
+      aria-label="Close photo viewer"
+      onClick={closeLightbox}
+      className="absolute right-4 top-4 z-10 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 transition-colors"
+    >
+      <X className="h-6 w-6" />
+    </button>
+    {images.length > 1 && (
+      <button
+        type="button"
+        aria-label="Previous photo"
+        onClick={() => stepLightbox(-1)}
+        className="absolute left-2 md:left-6 z-10 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 transition-colors"
+      >
+        <ChevronLeft className="h-8 w-8" />
+      </button>
+    )}
+    <img
+      src={images[lightboxIndex]}
+      alt={`${villaName} ${lightboxIndex + 1}`}
+      className="max-h-[85vh] max-w-full object-contain rounded-lg"
+      onError={(e) => {
+        const target = e.target
+        target.onerror = null
+        target.src = "/placeholder.svg"
+      }}
+    />
+    {images.length > 1 && (
+      <button
+        type="button"
+        aria-label="Next photo"
+        onClick={() => stepLightbox(1)}
+        className="absolute right-2 md:right-6 z-10 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 transition-colors"
+      >
+        <ChevronRight className="h-8 w-8" />
+      </button>
+    )}
+    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-4 py-1.5 text-sm font-medium text-white" aria-live="polite">
+      {lightboxIndex + 1} of {images.length} photos
+    </div>
+  </div>
 )}
 
-{/* Add a floating button to view villa details if we came from a specific villa */}
+{/* Add a floating button to view villa details if we came from a specific villa */}{/* Add a floating button to view villa details if we came from a specific villa */}
 {sourceRoute && sourceRoute.includes('/villa/') && (
 <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-50">
-  <button 
+  <button
     onClick={() => navigate(sourceRoute)}
     className="bg-[#D4AF37] hover:bg-[#E5C048] text-black font-semibold py-2 px-6 rounded-full shadow-lg transition-all duration-300 flex items-center gap-2"
   >

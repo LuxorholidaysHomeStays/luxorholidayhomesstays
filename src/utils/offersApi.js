@@ -47,6 +47,49 @@ export const fetchVillaOfferForDate = async (villaName, date) => {
 };
 
 /**
+ * Fetch ALL active offers for a villa (any dates). Used by the calendar to
+ * overlay offer prices per day.
+ */
+export const fetchVillaOffers = async (villaName) => {
+  try {
+    const encodedVillaName = encodeURIComponent(villaName);
+    const response = await fetch(`${API_BASE_URL}/api/offers/villa/${encodedVillaName}`, {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (!response.ok) return { success: false, offers: [] };
+    const data = await response.json();
+    return { success: true, offers: data.offers || [] };
+  } catch (error) {
+    console.error(`[OFFERS API] Error fetching offers for ${villaName}:`, error);
+    return { success: false, offers: [] };
+  }
+};
+
+/**
+ * Lowest final offer price covering a date (YYYY-MM-DD), or 0 when none.
+ * Matches backend pricing: the entered amount IS the final nightly price,
+ * the lowest covering offer wins, and boundaries are inclusive.
+ */
+export const lowestOfferAmountForDate = (offers, villaName, dateStr) => {
+  if (!offers?.length || !dateStr) return 0;
+  let best = 0;
+  const targetName = String(villaName || '').trim().toLowerCase();
+  for (const o of offers) {
+    if (String(o.villaName || '').trim().toLowerCase() !== targetName) continue;
+    if (o.isActive === false) continue;
+    const amount = Number(o.offerAmount) || 0;
+    if (amount <= 0) continue;
+    const from = String(o.offerDateFrom || '').slice(0, 10);
+    const to = String(o.offerDateTo || '').slice(0, 10);
+    if (from && to && dateStr >= from && dateStr <= to) {
+      if (best === 0 || amount < best) best = amount;
+    }
+  }
+  return best;
+};
+
+/**
  * Fetch offers for a villa within a date range
  * @param {string} villaName - The name of the villa
  * @param {string} startDate - Start date (YYYY-MM-DD)
@@ -90,42 +133,60 @@ export const fetchVillaOffersForDateRange = async (villaName, startDate, endDate
 };
 
 /**
- * Fetch all active offers
+ * Fetch all active offers. Deduped in flight and cached briefly so multiple
+ * home sections don't fire identical requests on every mount; pass
+ * `{ force: true }` to bypass the cache (e.g. after server recovery).
+ * Failures are never cached.
+ * @param {{ force?: boolean }} [options]
  * @returns {Promise<Object>} - Promise resolving to all active offers
  */
-export const fetchAllActiveOffers = async () => {
-  try {
+let activeOffersCache = null; // { at: number, promise: Promise }
+const ACTIVE_OFFERS_TTL_MS = 20000;
+export const invalidateActiveOffersCache = () => {
+  activeOffersCache = null;
+};
 
-    
-    const response = await fetch(`${API_BASE_URL}/api/offers/active`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const data = await response.json();
-    const offers = data.offers || [];
-
-    
-    return {
-      success: true,
-      count: offers.length,
-      offers: offers,
-    };
-  } catch (error) {
-    console.error('[OFFERS API] Error fetching all active offers:', error);
-    return { 
-      success: false, 
-      count: 0,
-      offers: [],
-      error: error.message 
-    };
+export const fetchAllActiveOffers = async (options = {}) => {
+  const force = Boolean(options && options.force);
+  if (!force && activeOffersCache && Date.now() - activeOffersCache.at < ACTIVE_OFFERS_TTL_MS) {
+    return activeOffersCache.promise;
   }
+  const promise = (async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/offers/active`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const data = await response.json();
+      const offers = data.offers || [];
+
+      return {
+        success: true,
+        count: offers.length,
+        offers: offers,
+      };
+    } catch (error) {
+      console.error('[OFFERS API] Error fetching all active offers:', error);
+      return {
+        success: false,
+        count: 0,
+        offers: [],
+        error: error.message
+      };
+    }
+  })();
+  activeOffersCache = { at: Date.now(), promise };
+  promise.then((res) => {
+    if (!res.success && activeOffersCache && activeOffersCache.promise === promise) activeOffersCache = null;
+  });
+  return promise;
 };
 
 /**
@@ -152,17 +213,41 @@ export const calculatePricingWithOffers = async (villaName, checkInDate, checkOu
       };
     }
 
-    // Find the best offer (lowest price) for the date range
-    const bestOffer = offers.offers.reduce((best, current) => 
-      (current.offerAmount > 0 && current.offerAmount < best.offerAmount) ? current : best
+    // Filter strictly to active offers with a positive finite amount.
+    // Offer amount is the FINAL per-night price (never subtracted) and must
+    // never raise the price above originalPrice.
+    const validOffers = offers.offers.filter(
+      (o) => o && o.isActive !== false && Number.isFinite(Number(o.offerAmount)) && Number(o.offerAmount) > 0
     );
+    if (!validOffers.length) {
+      return {
+        hasOffer: false,
+        originalPrice: originalPrice,
+        finalPrice: originalPrice,
+        savings: 0,
+        offerDetails: null
+      };
+    }
 
-    const savings = Math.max(0, originalPrice - bestOffer.offerAmount);
-    
+    const bestOffer = validOffers.reduce((best, current) =>
+      Number(current.offerAmount) < Number(best.offerAmount) ? current : best
+    );
+    const bestAmount = Number(bestOffer.offerAmount);
+    if (Number(originalPrice) > 0 && bestAmount >= Number(originalPrice)) {
+      return {
+        hasOffer: false,
+        originalPrice: originalPrice,
+        finalPrice: originalPrice,
+        savings: 0,
+        offerDetails: null
+      };
+    }
+
+    const savings = Math.max(0, Number(originalPrice) - bestAmount);
     return {
       hasOffer: true,
       originalPrice: originalPrice,
-      finalPrice: bestOffer.offerAmount,
+      finalPrice: bestAmount,
       savings: savings,
       offerDetails: bestOffer
     };
@@ -187,7 +272,10 @@ export const calculatePricingWithOffers = async (villaName, checkInDate, checkOu
  */
 export const hasOfferForDate = async (villaName, date) => {
   try {
-    const dateString = date.toISOString().split('T')[0]; // Convert to YYYY-MM-DD
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    const dateString = `${y}-${m}-${d}`; // Local YYYY-MM-DD (no UTC day shift)
     const result = await fetchVillaOfferForDate(villaName, dateString);
     return result.success && result.hasOffer;
   } catch (error) {

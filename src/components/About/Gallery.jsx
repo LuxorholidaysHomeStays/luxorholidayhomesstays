@@ -1,9 +1,12 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import AOS from 'aos';
 import 'aos/dist/aos.css';
 import { Maximize2, X, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { API_BASE_URL } from '../../config/api';
+import { withCoverFirst, storageThumbUrl } from '../../utils/villaImageUtils';
+import { useServerRecovery } from '../../context/ServerStatusContext';
 
-const VILLA_COLLECTIONS = [
+const LOCAL_VILLA_COLLECTIONS = [
   {
     id: 'amrithPalace',
     name: 'Amrith Palace',
@@ -78,11 +81,53 @@ const VILLA_COLLECTIONS = [
   }
 ];
 
-const ALL_IMAGES = VILLA_COLLECTIONS.flatMap(col => col.images);
+const normalizeLocal = (cols) =>
+  cols.map((c) => ({ ...c, images: c.images.map((im) => ({ ...im, fullUrl: im.url })) }));
 
 const Gallery = () => {
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedIndex, setSelectedIndex] = useState(null);
+  // Paint instantly from local collections, then upgrade to DB-backed
+  // collections (cover-first storage thumbs) when the API responds.
+  const [collections, setCollections] = useState(() => normalizeLocal(LOCAL_VILLA_COLLECTIONS));
+  const dbLoadedRef = useRef(false);
+
+  const loadDbCollections = useCallback(() => {
+    fetch(`${API_BASE_URL}/api/villas`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('fetch failed'))))
+      .then((j) => {
+        const list = j.villas || j.data || [];
+        if (!Array.isArray(list) || list.length === 0) return;
+        const mapped = list
+          .map((v) => ({
+            id: v.id || v._id,
+            name: v.name,
+            images: withCoverFirst(v.images || [], v.mainImage)
+              .filter(Boolean)
+              .map((u) => ({ url: storageThumbUrl(u), fullUrl: u, villa: v.name, tag: v.location || '' })),
+          }))
+          .filter((c) => c.images.length > 0);
+        if (mapped.length) {
+          dbLoadedRef.current = true;
+          setCollections(mapped);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => { loadDbCollections(); }, [loadDbCollections]);
+  useServerRecovery(() => { if (!dbLoadedRef.current) loadDbCollections(); });
+
+  // If the active filter id vanished in the DB swap, fall back to All.
+  useEffect(() => {
+    if (activeFilter !== 'all' && !collections.some((c) => c.id === activeFilter)) {
+      setActiveFilter('all');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collections]);
+
+  // Restore body scroll if unmounted with the lightbox open.
+  useEffect(() => () => { document.body.style.overflow = ''; }, []);
 
   useEffect(() => {
     AOS.init({
@@ -92,9 +137,10 @@ const Gallery = () => {
     });
   }, []);
 
+  const allImages = useMemo(() => collections.flatMap((col) => col.images), [collections]);
   const filteredImages = activeFilter === 'all'
-    ? ALL_IMAGES
-    : (VILLA_COLLECTIONS.find(col => col.id === activeFilter)?.images || []);
+    ? allImages
+    : (collections.find(col => col.id === activeFilter)?.images || []);
 
   const openLightbox = (index) => {
     setSelectedIndex(index);
@@ -103,7 +149,7 @@ const Gallery = () => {
 
   const closeLightbox = () => {
     setSelectedIndex(null);
-    document.body.style.overflow = 'auto';
+    document.body.style.overflow = '';
   };
 
   const navigateLightbox = useCallback((direction) => {
@@ -131,7 +177,7 @@ const Gallery = () => {
     <section className="py-16 sm:py-20 md:py-24 bg-white text-gray-900 relative">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         {/* Section Header */}
-        <div className="text-center mb-10 sm:mb-14" data-aos="fade-up">
+        <div className="text-center mb-10 sm:mb-14">
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#FAF6EE] border border-[#C4A454]/30 text-[#B58E3E] text-xs sm:text-sm font-semibold tracking-wider uppercase mb-3">
             <Sparkles className="w-3.5 h-3.5" />
             <span>Curated Portfolio</span>
@@ -148,10 +194,10 @@ const Gallery = () => {
         {/* Filter Pills */}
         <div
           className="flex items-center justify-center flex-wrap gap-2 sm:gap-3 mb-10 sm:mb-12"
-          data-aos="fade-up"
-          data-aos-delay="100"
         >
           <button
+            type="button"
+            aria-pressed={activeFilter === 'all'}
             onClick={() => setActiveFilter('all')}
             className={`px-4 sm:px-5 py-2 sm:py-2.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 cursor-pointer ${
               activeFilter === 'all'
@@ -159,12 +205,14 @@ const Gallery = () => {
                 : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200'
             }`}
           >
-            All Properties ({ALL_IMAGES.length})
+            All Properties ({allImages.length})
           </button>
 
-          {VILLA_COLLECTIONS.map((col) => (
+          {collections.map((col) => (
             <button
               key={col.id}
+              type="button"
+              aria-pressed={activeFilter === col.id}
               onClick={() => setActiveFilter(col.id)}
               className={`px-4 sm:px-5 py-2 sm:py-2.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 cursor-pointer ${
                 activeFilter === col.id
@@ -182,15 +230,21 @@ const Gallery = () => {
           {filteredImages.map((item, index) => (
             <div
               key={`${item.url}-${index}`}
-              data-aos="fade-up"
-              data-aos-delay={(index % 6) * 60}
+              role="button"
+              tabIndex={0}
+              aria-haspopup="dialog"
+              aria-label={`View photo ${index + 1}: ${item.villa}`}
               onClick={() => openLightbox(index)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openLightbox(index) } }}
               className="group relative rounded-2xl overflow-hidden border border-gray-200 bg-gray-100 aspect-[4/3] cursor-pointer hover:border-[#C4A454]/60 transition-all duration-300"
             >
               <img
                 src={item.url}
                 alt={`${item.villa} photo`}
                 loading="lazy"
+                onError={(e) => {
+                  if (!e.currentTarget.src.endsWith('/placeholder.svg')) e.currentTarget.src = '/placeholder.svg';
+                }}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
               />
 
@@ -219,6 +273,9 @@ const Gallery = () => {
       {/* Lightbox Modal */}
       {selectedIndex !== null && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Villa photo viewer"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-sm p-4 sm:p-8"
           onClick={closeLightbox}
         >
@@ -266,8 +323,11 @@ const Gallery = () => {
             onClick={(e) => e.stopPropagation()}
           >
             <img
-              src={filteredImages[selectedIndex]?.url}
+              src={filteredImages[selectedIndex]?.fullUrl || filteredImages[selectedIndex]?.url}
               alt="Enlarged villa view"
+              onError={(e) => {
+                if (!e.currentTarget.src.endsWith('/placeholder.svg')) e.currentTarget.src = '/placeholder.svg';
+              }}
               className="max-w-full max-h-[75vh] object-contain rounded-xl border border-white/10"
             />
             <div className="mt-3 text-center">

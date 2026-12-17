@@ -1,26 +1,18 @@
-import React, { useEffect } from 'react';
-import AOS from 'aos';
-import 'aos/dist/aos.css';
+import React from 'react';
 import styled from 'styled-components';
+import { Trophy, Star } from 'lucide-react';
 
 // Assume you'll add this image to your assets
 import founderImage from '../../assets/About/owner11.jpeg'; // Update with the correct path to your founder image
 
 const PersonalIntro = () => {
-  useEffect(() => {
-    AOS.init({
-      duration: 1000,
-      once: true,
-    });
-  }, []);
-
   return (
     <IntroSection>
       <div className="container">
         <div className="content-wrapper">
-          <div className="image-container" data-aos="fade-right">
+          <div className="image-container">
             <div className="golden-frame">
-              <img src={founderImage} alt="Founder" className="founder-image" />
+              <img src={founderImage} alt="Gunaseelan Neelakandan, Founder of Luxor Holiday Home Stays" decoding="async" className="founder-image" />
             </div>
             <div className="experience-badge">
               <span className="years">2</span>
@@ -28,7 +20,7 @@ const PersonalIntro = () => {
             </div>
           </div>
 
-          <div className="text-container" data-aos="fade-left">
+          <div className="text-container">
             <div className="section-heading">
               <h4 className="subtitle">About the Founder</h4>
               <h2 className="title">The Visionary Behind <span className="highlight">Luxor Holiday Home Stays</span></h2>
@@ -57,14 +49,14 @@ const PersonalIntro = () => {
             
             <div className="awards-section">
               <div className="award">
-                <div className="award-icon">🏆</div>
+                <div className="award-icon"><Trophy className="w-8 h-8 text-[#D4AF37]" /></div>
                 <div className="award-details">
                   <h5>Excellence in Hospitality</h5>
                   <p>Tourism Board of India, 2024</p>
                 </div>
               </div>
               <div className="award">
-                <div className="award-icon">🌟</div>
+                <div className="award-icon"><Star className="w-8 h-8 text-[#D4AF37] fill-[#D4AF37]" /></div>
                 <div className="award-details">
                   <h5>Luxury Villa Provider</h5>
                   <p>Travel & Leisure Awards, 2023</p>
@@ -215,6 +207,7 @@ const IntroSection = styled.section`
         margin: 0;
         font-weight: 700;
         font-family: 'Playfair Display', serif;
+        color: #111827;
         
         .highlight {
           color: #D4AF37;
@@ -281,7 +274,7 @@ const IntroSection = styled.section`
       
       .designation {
         font-size: 0.9rem;
-        color: #ccc;
+        color: #6b7280;
         letter-spacing: 1px;
         text-transform: uppercase;
       }
@@ -301,7 +294,7 @@ const IntroSection = styled.section`
         display: flex;
         align-items: center;
         gap: 15px;
-        background: rgba(0, 0, 0, 0.2);
+        background: #FBF7EE;
         padding: 15px;
         border-radius: 8px;
         border-left: 3px solid #D4AF37;
@@ -315,13 +308,13 @@ const IntroSection = styled.section`
             margin: 0 0 5px;
             font-size: 1rem;
             font-weight: 600;
-            color: #D4AF37;
+            color: #8a6d1f;
           }
           
           p {
             margin: 0;
             font-size: 0.85rem;
-            color: #ccc;
+            color: #4b5563;
           }
         }
       }
@@ -347,6 +340,8 @@ const IntroSection = styled.section`
       .experience-badge {
         width: 100px;
         height: 100px;
+        right: 8px;
+        bottom: -22px;
         
         .years {
           font-size: 2.5rem;

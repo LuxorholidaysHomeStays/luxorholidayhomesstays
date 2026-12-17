@@ -1,3 +1,7 @@
+import { useEffect, useState } from "react";
+import { API_BASE_URL } from "../config/api.js";
+import { fetchVillasCached } from "./apiClient";
+
 // Helper functions and collection maps for Villa Images & Fallback Data
 
 export const villaImageCollections = {
@@ -257,12 +261,12 @@ export const createFallbackProperties = () => {
       capacity: villa.guests,
       rating: villa.rating,
       rooms: villa.bedrooms,
-      area: "3500 sq ft",
+      area: "",
       features: {
         bedrooms: villa.bedrooms,
         bathrooms: villa.bathrooms,
-        balcony: "Ocean View",
-        speciality: "Private Pool",
+        balcony: "",
+        speciality: "",
       },
     };
   });
@@ -272,12 +276,7 @@ export const getVillaImage = (villaName) => {
   return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='600' viewBox='0 0 800 600'%3E%3Crect width='800' height='600' fill='%23f3f4f6'/%3E%3Ctext x='400' y='300' font-family='Arial' font-size='32' text-anchor='middle' fill='%23666'%3E${encodeURIComponent(villaName || 'Villa')}%3C/text%3E%3C/svg%3E`;
 };
 
-export const getDisplayVillaImage = (villa) => {
-  if (villa.mainImage && typeof villa.mainImage === 'string' && villa.mainImage.length > 0) {
-    return villa.mainImage;
-  }
-  return getVillaImage(villa.name);
-};
+export const getDisplayVillaImage = (villa, thumb = false) => villaCoverImage(villa, { thumb });
 
 export const formatCompactPrice = (price) => {
   if (!price || isNaN(Number(price))) return "0";
@@ -288,7 +287,105 @@ export const formatCompactPrice = (price) => {
   return `${num}`;
 };
 
-export const getAccurateVillaPrice = (villa) => ({
-  weekday: Number(villa?.weekdayPrice || villa?.price) || 0,
-  weekend: Number(villa?.weekendPrice || villa?.weekendprice) || 0,
-});
+export const getAccurateVillaPrice = (villa) => {
+  // Opal Villa charges hardcoded tiers (see backend PriceBooking), not the
+  // DB seed prices — mirror the listing page's ₹40,000 weekday anchor.
+  if ((villa?.name || "").trim().toLowerCase() === "opal villa") {
+    return { weekday: 40000, weekend: 45000 };
+  }
+  return {
+    weekday: Number(villa?.weekdayPrice || villa?.price) || 0,
+    weekend: Number(villa?.weekendPrice || villa?.weekendprice) || 0,
+  };
+};
+
+// --- Supabase Storage / DB-first image helpers ---
+// Villa photos now live in Supabase Storage; the DB `images` array holds
+// public URLs (legacy local "/path" values still work during transition).
+// Cover = mainImage === images[0] everywhere (order 1).
+
+export const isStorageImageUrl = (u) =>
+  typeof u === "string" && u.includes("/storage/v1/object/public/villa-images/");
+
+// Card/list variant: villas/<id>/<file> -> villas/<id>/thumb/<file>
+export const storageThumbUrl = (u) => {
+  if (!isStorageImageUrl(u) || u.includes("/thumb/")) return u;
+  const i = u.lastIndexOf("/");
+  return i > 0 ? `${u.slice(0, i + 1)}thumb/${u.slice(i + 1)}` : u;
+};
+
+export const withCoverFirst = (list, cover) => {
+  const arr = [...new Set((Array.isArray(list) ? list : []).filter(Boolean))];
+  const c = typeof cover === "string" ? cover.trim() : "";
+  if (!c) return arr;
+  return [c, ...arr.filter((x) => x !== c)];
+};
+
+export const villaCoverImage = (villa, { thumb = false } = {}) => {
+  if (!villa) return getVillaImage("");
+  const fromDb = villa.mainImage || villa.images?.[0];
+  const url = fromDb || getBestMatchingVillaImages(villa.name || "")?.[0] || getVillaImage(villa.name);
+  return thumb ? storageThumbUrl(url) : url;
+};
+
+export const villaGalleryImages = (villa) => {
+  if (!villa) return [];
+  const db = Array.isArray(villa.images) ? villa.images.filter(Boolean) : [];
+  if (db.length) return withCoverFirst(db, villa.mainImage);
+  if (villa.mainImage) return [villa.mainImage];
+  return getBestMatchingVillaImages(villa.name || "");
+};
+
+// Guarded img onError: swaps to fallback once, never loops.
+export const imageErrorHandler = (fallbackSrc) => (e) => {
+  const el = e?.currentTarget;
+  if (!el || el.dataset.fbk) return;
+  el.dataset.fbk = "1";
+  el.src = fallbackSrc || getVillaImage("");
+};
+
+// Name -> cover-URL map for pages that only have a booking's villaName
+// (MyBookings, BookingDetails, BookingReview). Cached single fetch.
+let coverMapPromise = null;
+export const fetchVillaCoverMap = () => {
+  if (!coverMapPromise) {
+    coverMapPromise = fetchVillasCached()
+      .then((j) => {
+        const list = Array.isArray(j) ? j : (j.villas || j.data || []);
+        const map = {};
+        list.forEach((v) => {
+          const c = v.mainImage || v.images?.[0];
+          if (v.name && c) map[v.name.toLowerCase().trim()] = c;
+        });
+        return map;
+      })
+      .catch(() => {
+        // Allow a later mount/recovery to retry instead of caching an empty map.
+        coverMapPromise = null;
+        return {};
+      });
+  }
+  return coverMapPromise;
+};
+
+export const coverForName = (map, name) => {
+  if (!name || !map) return null;
+  const n = String(name).toLowerCase().trim();
+  if (map[n]) return map[n];
+  const hit = Object.entries(map).find(([k]) => k.includes(n) || n.includes(k));
+  return hit ? hit[1] : null;
+};
+
+export const useVillaCoverMap = () => {
+  const [map, setMap] = useState({});
+  useEffect(() => {
+    let alive = true;
+    fetchVillaCoverMap().then((m) => {
+      if (alive) setMap(m);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return map;
+};

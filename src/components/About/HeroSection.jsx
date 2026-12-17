@@ -1,50 +1,43 @@
 
-import React, { useEffect, useState, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import styled from 'styled-components';
-import AOS from 'aos';
-import 'aos/dist/aos.css';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
+
 import backgroundVideo from '../../assets/About/v.mp4';
+import heroPoster from '../../assets/About/hero-poster.webp';
 
 const HeroSection = () => {
-  useEffect(() => {
-    AOS.init({
-      duration: 1000,
-      once: true,
-    });
-  }, []);
-  
-  const [isVideoLoaded, setIsVideoLoaded] = useState(false);
+  const navigate = useNavigate();
+
+  const [reducedMotion] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
   const containerRef = useRef(null);
   const videoRef = useRef(null);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [scrollY, setScrollY] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
+  const [videoSrc, setVideoSrc] = useState(null);
   const [tilt, setTilt] = useState({ rotateX: 0, rotateY: 0 });
   const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
   const [isExploreHovered, setIsExploreHovered] = useState(false);
   const [isScrollIndicatorHovered, setIsScrollIndicatorHovered] = useState(false);
   
-  // Generate particles for ambient effect
-  const particles = Array.from({ length: 20 }).map((_, i) => ({
+  // Generate particles for ambient effect (stable across renders; the
+  // previous per-render regeneration reset every particle on each scroll tick)
+  const particles = useMemo(() => (reducedMotion ? [] : Array.from({ length: 20 }).map((_, i) => ({
     id: i,
     size: Math.random() * 6 + 2,
     x: Math.random() * 100,
     y: Math.random() * 100,
     duration: Math.random() * 10 + 15,
     delay: Math.random() * 5
-  }));
+  }))), [reducedMotion]);
 
   useEffect(() => {
-    AOS.init({ 
-      duration: 1500, 
-      once: false, 
-      mirror: true,
-      easing: 'ease-out-cubic' 
-    });
-    
-    setTimeout(() => setIsLoaded(true), 200);
+    const timer = setTimeout(() => setVideoSrc(backgroundVideo), 250);
+    return () => clearTimeout(timer);
+  }, []);
 
+  useEffect(() => {
     const handleMouseMove = (e) => {
       if (!containerRef.current) return;
 
@@ -63,10 +56,6 @@ const HeroSection = () => {
       setTilt({ rotateX, rotateY });
     };
 
-    const handleScroll = () => {
-      setScrollY(window.scrollY);
-    };
-
     const handleMouseLeave = () => {
       setTilt({ rotateX: 0, rotateY: 0 });
     };
@@ -77,14 +66,11 @@ const HeroSection = () => {
       node.addEventListener('mouseleave', handleMouseLeave);
     }
 
-    window.addEventListener('scroll', handleScroll);
-
     return () => {
       if (node) {
         node.removeEventListener('mousemove', handleMouseMove);
         node.removeEventListener('mouseleave', handleMouseLeave);
       }
-      window.removeEventListener('scroll', handleScroll);
     };
   }, []);
 
@@ -162,9 +148,8 @@ const HeroSection = () => {
       {/* Video Background with parallax effect */}
       <motion.video
         ref={videoRef}
-        className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-1500 ease-out`}
+        className="absolute inset-0 w-full h-full object-cover"
         style={{
-          opacity: isLoaded ? 1 : 0,
           filter: 'brightness(1.2) saturate(1.4)',
           transformOrigin: 'center center',
           transform: `scale(1.05) rotateX(${tilt.rotateX / 3}deg) rotateY(${tilt.rotateY / 3}deg)`,
@@ -176,12 +161,13 @@ const HeroSection = () => {
           scale: [1.05, 1.08, 1.05],
           transition: { duration: 20, repeat: Infinity, ease: "easeInOut" }
         }}
-        src={backgroundVideo}
-        autoPlay
+        src={videoSrc || undefined}
+        poster={heroPoster}
+        autoPlay={!reducedMotion && Boolean(videoSrc)}
         muted
         loop
         playsInline
-        preload="auto"
+        preload="none"
       />
 
       {/* Overlay with parallax effect */}
@@ -328,7 +314,7 @@ const HeroSection = () => {
               
               <button
                 className="relative px-10 py-5 rounded-full text-white font-medium uppercase tracking-widest overflow-hidden group"
-                onClick={() => alert('Explore Villas')}
+                onClick={() => navigate('/')}
                 onMouseEnter={() => setIsExploreHovered(true)}
                 onMouseLeave={() => setIsExploreHovered(false)}
               >
@@ -394,9 +380,9 @@ const HeroSection = () => {
       <motion.div 
         className="absolute bottom-0 left-0 right-0 bg-black/30 backdrop-blur-md border-t border-white/10 z-50 py-4 px-6"
         initial={{ y: 100, opacity: 0 }}
-        animate={{ 
-          y: isLoaded ? 0 : 100, 
-          opacity: isLoaded ? 1 : 0 
+        animate={{
+          y: 0,
+          opacity: 1
         }}
         transition={{ delay: 1.5, duration: 0.8, type: "spring" }}
       >
@@ -416,7 +402,7 @@ const HeroSection = () => {
             className="hidden sm:block"
             whileHover={{ scale: 1.05 }}
           >
-            <span className="cursor-pointer hover:text-white transition-colors">Discover More →</span>
+            <button type="button" onClick={handleScrollDown} className="cursor-pointer hover:text-white transition-colors bg-transparent">Discover More →</button>
           </motion.div>
         </div>
       </motion.div>
@@ -433,6 +419,10 @@ const HeroSection = () => {
           opacity: { duration: 2, repeat: Infinity },
           y: { duration: 0.3 }
         }}
+        role="button"
+        tabIndex={0}
+        aria-label="Scroll down to about content"
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleScrollDown(); } }}
         onClick={handleScrollDown}
         onMouseEnter={() => setIsScrollIndicatorHovered(true)}
         onMouseLeave={() => setIsScrollIndicatorHovered(false)}

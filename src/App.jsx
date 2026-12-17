@@ -19,7 +19,6 @@ import Footer from './components/Footer'
 import AuthGuard from './components/AuthGuard';
 import Layout from './components/Adminpanel/Layout';
 import ProtectedRoute from './components/Adminpanel/Protected';
-import LanguageSelector from './components/LanguageSelector';
 import ErrorBoundary from './components/ErrorBoundary';
 
 // Lazy loaded components - main pages
@@ -32,11 +31,7 @@ const Contact = lazy(() => import('./pages/Contact'))
 const About = lazy(() => import('./pages/About'));
 const SearchResults = lazy(() => import('./pages/SearchResults'));
 const SignIn = lazy(() => import('./pages/SignIn'));
-const OTPVerification = lazy(() => import('./pages/OTPVerification'));
 const PhotoGallery = lazy(() => import('./pages/PhotoGallery'));
-const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
-const VerifyOTP = lazy(() => import('./pages/VerifyOTP'));
-const CompleteProfile = lazy(() => import('./pages/Completeprofile'));
 const BookingReview = lazy(() => import('./pages/BookingReview'));
 
 // Lazy loaded components - admin pages
@@ -44,21 +39,16 @@ const AdminDashboard = lazy(() => import('./pages/Dashboard'));
 const VillaManagement = lazy(() => import('./pages/Admin/VillaManagement'));
 const BookingManagement = lazy(() => import('./pages/Admin/BookingManagement'));
 const UserManagement = lazy(() => import('./pages/Admin/userManagement'));
-const PhoneUserManagement = lazy(() => import('./pages/Admin/PhoneUserManagement'));
 const VillaInfoManagementPage = lazy(() => import('./pages/Admin/VillaInfoManagementPage'));
 const AmenitiesManagement = lazy(() => import('./pages/Admin/AmenitiesManagement'));
 const NewsletterManagement = lazy(() => import('./pages/Admin/NewsletterManagement'));
-const UserProfilesManagement = lazy(() => import('./pages/Admin/UserProfilesManagement'));
 const ManualBookingManagement = lazy(() => import('./pages/Admin/ManualBookingManagement'));
 const OffersManagement = lazy(() => import('./pages/Admin/OffersManagement'));
 const BlockedDatesManagement = lazy(() => import('./pages/Admin/BlockedDatesManagement'));
 const CancelRequestsManagementPage = lazy(() => import('./pages/Admin/CancelRequestsManagementPage'));
+const AuditLogs = lazy(() => import('./pages/Admin/AuditLogs'));
 
 // Lazy loaded components - footer pages
-const Partners = lazy(() => import('./components/Footer/Partners'))
-const HelpCenter = lazy(() => import('./components/Footer/Help-center'))
-const Safety = lazy(() => import('./components/Footer/safety-info'))
-const NavbarGallery = lazy(() => import('./components/Navbar/Gallery'))
 const AboutGallery = lazy(() => import('./components/About/Gallery'))
 const GuestReviews = lazy(() => import('./components/Footer/GuestReviews'));
 const PrivacyPolicy = lazy(() => import('./components/Footer/PrivacyPolicy'));
@@ -90,7 +80,15 @@ function App() {
   // Check if current path is in the admin section or villa details page
   const isOwnerPath = pathname.startsWith('/owner');
   const isVillaPage = pathname.startsWith('/villa') || pathname.startsWith('/villas');
+  const isHomePath = pathname === '/home';
   const hideNavbar = isOwnerPath || isVillaPage;
+  // These pages render the admin Layout with its own sidebar/top bar. The
+  // public language selector and WhatsApp button would otherwise sit on top
+  // of tables and form fields on narrow screens.
+  const adminPaths = ['/dashboard', '/bookings', '/villas', '/manual-booking',
+    '/blocked-dates', '/cancel-requests', '/offers', '/amenities', '/users',
+    '/newsletter', '/audit-logs', '/villa-info'];
+  const isAdminPath = adminPaths.includes(pathname);
 
   // Default SEO configuration for the entire app
   const getDefaultSEO = () => {
@@ -150,9 +148,15 @@ function App() {
             <SEOHead {...getDefaultSEO()} />
             <ServerStatusBanner />
             <div className="w-full max-w-[100vw] overflow-x-hidden">
-            {!hideNavbar && <Navbar />}
-            <div className={`min-h-[90vh] ${hideNavbar ? '' : 'pt-[3rem] md:pt-[4rem]'}`}>
-              <ErrorBoundary>
+            <a
+              href="#main-content"
+              className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[10000] focus:bg-white focus:text-gray-900 focus:px-4 focus:py-2 focus:rounded-lg focus:shadow-lg focus:font-semibold"
+            >
+              Skip to main content
+            </a>
+            {!hideNavbar && (isHomePath ? <div className="hidden md:block"><Navbar /></div> : <Navbar />)}
+            <main id="main-content" tabIndex={-1} className={`min-h-[90vh] ${hideNavbar ? '' : isHomePath ? 'pt-0 md:pt-[4rem]' : 'pt-[3rem] md:pt-[4rem]'}`}>
+              <ErrorBoundary resetKeys={[pathname]}>
                 <Suspense fallback={<LoadingFallback />}>
                   <Routes>
                     {/* Public routes */}
@@ -162,25 +166,13 @@ function App() {
                     <Route path='/villas/:id' element={<VillaDetails />} /> {/* Support both URL patterns */}
                     <Route path='/search-results' element={<SearchResults />} />
                     <Route path='/contact' element={<Contact />} />
-                    <Route path='/partners' element={<Partners />} />
-                    <Route path='/h' element={<HelpCenter />} />
-                    <Route path='/si' element={<Safety />} />
-                                      <Route path="/complete-profile" element={
-                      <AuthGuard redirectOnAuthenticated={false} redirectPath="/">
-                        <CompleteProfile />
-                      </AuthGuard>
-                    } />
-                    <Route path='/g' element={<NavbarGallery />} />
                     <Route path='/gallery' element={<AboutGallery />} />
                     <Route path='/about' element={<About />} />
                     <Route path="/sign-in" element={<SignIn />} />
-                    <Route path="/verify-otp" element={<OTPVerification />} />
                     <Route path="/photogallery/:villaname" element={<PhotoGallery />} />
                     <Route path="/reviews" element={<GuestReviews />} />
                     <Route path="/privacy" element={<PrivacyPolicy />} />
                     <Route path="/terms" element={<TermsConditions />} />
-                    <Route path="/forgot-password" element={<ForgotPassword />} />
-                    <Route path="/reset-otp" element={<VerifyOTP />} />
 
                     {/* User protected routes */}
                     <Route path="/my-bookings" element={
@@ -200,7 +192,7 @@ function App() {
                     } />
 
                     {/* Admin protected routes */}
-                    <Route path="/dashboard" element={
+                    <Route path="/dashboard" caseSensitive element={
                       <ProtectedRoute>
                         <Layout>
                           <AdminDashboard />
@@ -247,14 +239,6 @@ function App() {
                       </ProtectedRoute>
                     } />
 
-                    <Route path="/phone-users" element={
-                      <ProtectedRoute>
-                        <Layout>
-                          <PhoneUserManagement />
-                        </Layout>
-                      </ProtectedRoute>
-                    } />
-
                     <Route path="/villa-info" element={
                       <ProtectedRoute>
                         <Layout>
@@ -271,14 +255,6 @@ function App() {
                       </ProtectedRoute>
                     } />
 
-                    <Route path="/user-profiles" element={
-                      <ProtectedRoute>
-                        <Layout>
-                          <UserProfilesManagement />
-                        </Layout>
-                      </ProtectedRoute>
-                    } />
-
                     <Route path="/manual-booking" element={
                       <ProtectedRoute>
                         <Layout>
@@ -291,6 +267,14 @@ function App() {
                       <ProtectedRoute>
                         <Layout>
                           <OffersManagement />
+                        </Layout>
+                      </ProtectedRoute>
+                    } />
+
+                    <Route path="/audit-logs" element={
+                      <ProtectedRoute>
+                        <Layout>
+                          <AuditLogs />
                         </Layout>
                       </ProtectedRoute>
                     } />
@@ -313,16 +297,16 @@ function App() {
                   </Routes>
                 </Suspense>
               </ErrorBoundary>
-            </div>
+            </main>
             {!isOwnerPath && <Footer />}
-            {createPortal(
+            {!isAdminPath && isVillaPage && createPortal(
               <>
-                <div className="fixed bottom-5 right-5 z-[9999]">
+                <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-[9999]">
                   <a
                     href="https://wa.me/918015924647?text=Hi%2C%20I%20am%20interested%20in%20booking%20a%20villas."
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="bg-green-500 text-white p-4 rounded-full shadow-lg hover:bg-green-600 transition duration-300 text-2xl whatsapp-button animate-pulse-slow"
+                    className="bg-green-500 text-white p-3 sm:p-4 rounded-full shadow-lg hover:bg-green-600 transition duration-300 text-xl sm:text-2xl whatsapp-button animate-pulse-slow"
                     style={{
                       boxShadow: '0 4px 15px rgba(0, 0, 0, 0.3), 0 0 10px rgba(37, 211, 102, 0.5)',
                       display: 'flex',

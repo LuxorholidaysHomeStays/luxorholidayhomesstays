@@ -4,6 +4,9 @@ import { assets } from "../assets/assets";
 import { API_BASE_URL } from "../config/api";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { MessageCircle } from "lucide-react";
+
+const WHATSAPP_URL = "https://wa.me/918015924647?text=Hi%2C%20I%20am%20interested%20in%20booking%20a%20villas.";
 
 // Update the phone icon component with slightly smaller dimensions
 const PhoneIcon = () => (
@@ -40,33 +43,25 @@ const Navbar = () => {
 
     const navigate = useNavigate();
     const location = useLocation();
-    const { authToken, userData, logout } = useAuth();
+    const { authToken, userData, logout, clearLoggingOut } = useAuth();
     const isSignedIn = !!authToken;
 
     // Check if the current user is admin
-    const isAdmin = isSignedIn && userData && (userData.role === 'admin' || userData.email === 'adminluxor331');
+    const isAdmin = isSignedIn && userData && (userData.role === 'admin' || userData.isAdmin === true);
 
-    // Function to handle navigation with proper scroll behavior
-    const handleNavigation = (path) => {
-        // Only perform actions if path is different from current location
-        if (path !== location.pathname) {
-            // First scroll to top immediately
+    // Click handler for nav Links: close menus, reset scroll on navigation,
+    // smooth-scroll on same-page re-click. The anchor's default navigation
+    // handles the route change (real hrefs: keyboard/SEO/right-click work).
+    const handleNavClick = (path) => (e) => {
+        setIsMenuOpen(false);
+        setUserMenuOpen(false);
+        if (path === location.pathname) {
+            e.preventDefault();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
             window.scrollTo(0, 0);
-
-            // Then navigate to the new route
-            navigate(path);
-
-            // Close mobile menu if open
-            if (isMenuOpen) {
-                setIsMenuOpen(false);
-            }
-
-            // Close user menu dropdown if open
-            if (userMenuOpen) {
-                setUserMenuOpen(false);
-            }
         }
-    }
+    };
 
     useEffect(() => {
         if (location.pathname !== '/home') {
@@ -93,11 +88,59 @@ const Navbar = () => {
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const userMenuRef = useRef(null); // Ref for the user menu dropdown
     const mobileMenuRef = useRef(null); // Separate ref for mobile menu dropdown
+    const logoutClearTimerRef = useRef(null);
+    const pendingLogoutRef = useRef(false);
+    const logoutInFlightRef = useRef(false);
 
-    const handleLogout = () => {
-        logout();
+    const finishLogout = async () => {
+        if (logoutInFlightRef.current) return;
+        logoutInFlightRef.current = true;
+        try {
+            await logout();
+        } finally {
+            logoutInFlightRef.current = false;
+            // Clear the logout flag only after the navigation has committed and
+            // stale passive effects from the protected page have flushed.
+            // Clearing it in this same tick poisoned the batched render: guards
+            // saw isLoggingOut=false and bounced the user to /sign-in anyway.
+            if (logoutClearTimerRef.current) clearTimeout(logoutClearTimerRef.current);
+            logoutClearTimerRef.current = setTimeout(() => {
+                logoutClearTimerRef.current = null;
+                clearLoggingOut();
+            }, 200);
+        }
+    };
+
+    const handleLogout = async () => {
+        // Close every menu first: the mobile hamburger panel is a full-screen
+        // overlay, and leaving it open after logout hid the landing page.
+        setIsMenuOpen(false);
+        setUserMenuOpen(false);
+        if (location.pathname === '/home') {
+            await finishLogout();
+            return;
+        }
+        // ProtectedRoute (admin) redirects to /sign-in on the first
+        // unauthenticated render. Navigate to the public landing page first and
+        // let the effect below tear the session down only after /home has
+        // actually committed (React Router v7 navigations are transitions, so
+        // clearing auth in the same tick queued a /sign-in redirect that won).
+        pendingLogoutRef.current = true;
         navigate('/home');
     };
+
+    useEffect(() => {
+        if (!pendingLogoutRef.current) return;
+        if (location.pathname !== '/home') return;
+        pendingLogoutRef.current = false;
+        finishLogout();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [location.pathname]);
+
+    useEffect(() => () => {
+        if (logoutClearTimerRef.current) clearTimeout(logoutClearTimerRef.current);
+    }, []);
+
 
     // Phone pulse animation classes - updated to golden colors
     const pulseClasses = isPhoneHovered ?
@@ -124,10 +167,20 @@ const Navbar = () => {
 
     // Close user menu when location changes
     useEffect(() => {
-        if (userMenuOpen) {
-            setUserMenuOpen(false);
-        }
+        setUserMenuOpen(false);
     }, [location.pathname]);
+
+    // Escape closes any open menu
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === "Escape") {
+                setIsMenuOpen(false);
+                setUserMenuOpen(false);
+            }
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, []);
 
     return (
         <nav className={`fixed top-0 left-0 right-0 w-full flex items-center justify-between px-4 md:px-6 lg:px-8 xl:px-10 transition-all duration-500 z-50 ${isScrolled
@@ -136,57 +189,83 @@ const Navbar = () => {
             }`}>
             {/* Logo with text */}
             <div className="flex items-center gap-3">
-                {/* Use handleNavigation instead of Link */}
-                <div
-                    onClick={() => handleNavigation('/')}
+                <Link
+                    to="/"
+                    onClick={handleNavClick('/')}
                     className="flex items-center gap-3 cursor-pointer relative z-10"
                 >
-                    <img src={assets.logo} alt="logo" className="h-14 md:h-16" />
-                    <h1 className="text-xl md:text-2xl ml-2 font-bold font-playfair bg-clip-text text-transparent bg-gradient-to-r from-[#BF953F] via-[#FCF6BA] to-[#AA771C] drop-shadow-sm">
+                    <img src={assets.logo} alt="Luxor Holiday Home Stays logo" className="h-10 sm:h-12 md:h-16" />
+                    <span className="text-base sm:text-lg md:text-2xl leading-tight ml-2 font-bold font-playfair bg-clip-text text-transparent bg-gradient-to-r from-[#BF953F] via-[#FCF6BA] to-[#AA771C] drop-shadow-sm">
                         Luxor Holiday Home Stays
-                    </h1>
-                </div>
+                    </span>
+                </Link>
             </div>
 
             {/* Desktop Nav - Updated to show Dashboard only for admin */}
             <div className="hidden lg:flex flex-1 justify-center items-center gap-4 xl:gap-8 relative z-10">
-                {navLinks.map((link, i) => (
-                    <div
-                        key={i}
-                        onClick={() => handleNavigation(link.path)}
-                        className="group flex flex-col gap-0.5 text-white hover:text-[#BF953F] cursor-pointer relative z-10 font-medium transition-colors duration-300"
+                {navLinks.map((link) => (
+                    <NavLink
+                        key={link.path}
+                        to={link.path}
+                        end={link.path === '/'}
+                        onClick={handleNavClick(link.path)}
+                        className="group flex flex-col gap-0.5 hover:text-[#BF953F] relative z-10 font-medium transition-colors duration-300"
                     >
-                        {link.name}
-                        <div className="h-0.5 w-0 group-hover:w-full transition-all duration-300 bg-[#BF953F]" />
-                    </div>
+                        {({ isActive }) => (
+                            <>
+                                <span className={isActive ? 'text-[#BF953F]' : 'text-white'}>{link.name}</span>
+                                <div className={`h-0.5 transition-all duration-300 bg-[#BF953F] ${isActive ? 'w-full' : 'w-0 group-hover:w-full'}`} />
+                            </>
+                        )}
+                    </NavLink>
                 ))}
                 {isSignedIn && userData && !isAdmin && (
-                    <div
-                        onClick={() => handleNavigation('/my-bookings')}
-                        className="group flex flex-col gap-0.5 text-white hover:text-[#BF953F] cursor-pointer relative z-10 font-medium transition-colors duration-300"
+                    <NavLink
+                        to="/my-bookings"
+                        onClick={handleNavClick('/my-bookings')}
+                        className="group flex flex-col gap-0.5 hover:text-[#BF953F] relative z-10 font-medium transition-colors duration-300"
                     >
-                        {t('my_bookings')}
-                        <div className="h-0.5 w-0 group-hover:w-full transition-all duration-300 bg-[#BF953F]" />
-                    </div>
+                        {({ isActive }) => (
+                            <>
+                                <span className={isActive ? 'text-[#BF953F]' : 'text-white'}>{t('my_bookings')}</span>
+                                <div className={`h-0.5 transition-all duration-300 bg-[#BF953F] ${isActive ? 'w-full' : 'w-0 group-hover:w-full'}`} />
+                            </>
+                        )}
+                    </NavLink>
                 )}
 
                 {/* Show Dashboard button for admin instead of My Bookings */}
                 {isSignedIn && userData && isAdmin && (
-                    <div
-                        onClick={() => handleNavigation('/dashboard')}
-                        className="group flex flex-col gap-0.5 text-white hover:text-[#BF953F] cursor-pointer relative z-10 font-medium transition-colors duration-300"
+                    <NavLink
+                        to="/dashboard"
+                        onClick={handleNavClick('/dashboard')}
+                        className="group flex flex-col gap-0.5 hover:text-[#BF953F] relative z-10 font-medium transition-colors duration-300"
                     >
-                        Dashboard
-                        <div className="h-0.5 w-0 group-hover:w-full transition-all duration-300 bg-[#BF953F]" />
-                    </div>
+                        {({ isActive }) => (
+                            <>
+                                <span className={isActive ? 'text-[#BF953F]' : 'text-white'}>Dashboard</span>
+                                <div className={`h-0.5 transition-all duration-300 bg-[#BF953F] ${isActive ? 'w-full' : 'w-0 group-hover:w-full'}`} />
+                            </>
+                        )}
+                    </NavLink>
                 )}
             </div>
 
             {/* Desktop Right */}
             <div className="hidden lg:flex items-center gap-4 relative z-10">
+                <a
+                    href={WHATSAPP_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Contact us on WhatsApp"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-green-500 text-white shadow hover:bg-green-600 text-sm"
+                >
+                    <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                </a>
                 {/* Premium Phone Call Button - Golden Style with smaller size */}
                 <a
                     href="tel:+918015924647"
+                    aria-label="Call us at +91 8015924647"
                     onMouseEnter={() => setIsPhoneHovered(true)}
                     onMouseLeave={() => setIsPhoneHovered(false)}
                     className={`flex items-center gap-2 px-3 py-2 rounded-full shadow-md border transition-all duration-300 transform hover:scale-105 hover:shadow-lg ${pulseClasses}`}
@@ -196,7 +275,7 @@ const Navbar = () => {
                             <PhoneIcon />
                         </div>
                     </div>
-                    <span className={`font-medium text-sm ${isPhoneHovered ? 'text-amber-800' : 'text-amber-700'} hidden sm:block transition-all duration-300`}>+91 8015924647</span>
+                    <span className={`font-medium text-sm ${isPhoneHovered ? 'text-amber-800' : 'text-amber-700'} hidden xl:block transition-all duration-300`}>+91 8015924647</span>
                     <div className={`absolute inset-0 rounded-full ${isPhoneHovered ? 'bg-gradient-to-r from-amber-200/50 to-amber-100/50' : 'bg-gradient-to-r from-transparent to-transparent'} -z-10 transition-all duration-300`}></div>
                 </a>
 
@@ -204,9 +283,13 @@ const Navbar = () => {
 
                 {isSignedIn && userData ? (
                     <div className="relative">
-                        <div
+                        <button
+                            type="button"
                             data-menu-trigger="true"
-                            className="flex items-center gap-2 cursor-pointer group relative"
+                            aria-haspopup="menu"
+                            aria-expanded={userMenuOpen}
+                            aria-label="Account menu"
+                            className="flex items-center gap-2 cursor-pointer group relative bg-transparent"
                             onClick={() => setUserMenuOpen(!userMenuOpen)}
                             title={t('profile')}
                         >
@@ -223,38 +306,36 @@ const Navbar = () => {
                                     </div>
                                 )}
                             </div>
-                            <span className="hidden lg:block text-sm font-medium text-white">{userData.firstName || userData.name || userData.email}</span>
+                            <span className="hidden xl:block max-w-[180px] truncate text-sm font-medium text-white">{userData.firstName || userData.name || userData.email}</span>
                             <span className="absolute -bottom-6 left-5 bg-gray-900 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">{t('profile')}</span>
-                        </div>
+                        </button>
 
                         {userMenuOpen && (
                             <div ref={userMenuRef} className="absolute right-0 mt-2 w-48 bg-gray-900/95 backdrop-blur-md rounded-lg shadow-lg py-2 z-20 ring-1 ring-[#BF953F]/20">
                                 <button
+                                    type="button"
+                                    aria-label="Close menu"
                                     onClick={() => setUserMenuOpen(false)}
                                     className="absolute top-2 right-2 p-1 rounded-full text-white hover:text-[#BF953F] transition-colors"
                                 >
                                     <CloseIcon />
                                 </button>
                                 {!isAdmin && (
-                                    <div
+                                    <Link
+                                        to="/my-bookings"
                                         className="px-4 py-2 text-white hover:text-[#BF953F] cursor-pointer flex items-center gap-2 transition-colors"
-                                        onClick={() => {
-                                            setUserMenuOpen(false);
-                                            handleNavigation('/my-bookings');
-                                        }}
+                                        onClick={() => setUserMenuOpen(false)}
                                     >
                                         <BookIcon />
                                         <span>{t('my_bookings')}</span>
-                                    </div>
+                                    </Link>
                                 )}
 
                                 {isAdmin && (
-                                    <div
+                                    <Link
+                                        to="/dashboard"
                                         className="px-4 py-2 text-white hover:text-[#BF953F] cursor-pointer flex items-center gap-2 transition-colors"
-                                        onClick={() => {
-                                            setUserMenuOpen(false);
-                                            handleNavigation('/dashboard');
-                                        }}
+                                        onClick={() => setUserMenuOpen(false)}
                                     >
                                         <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                                             <path d="M4 4H10V10H4V4Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -263,12 +344,13 @@ const Navbar = () => {
                                             <path d="M14 14H20V20H14V14Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                                         </svg>
                                         <span>Dashboard</span>
-                                    </div>
+                                    </Link>
                                 )}
 
                                 <hr className="my-1 border-[#BF953F]/20" />
-                                <div
-                                    className="px-4 py-2 text-red-400 hover:text-red-300 cursor-pointer flex items-center gap-2 transition-colors"
+                                <button
+                                    type="button"
+                                    className="w-full text-left px-4 py-2 text-red-400 hover:text-red-300 cursor-pointer flex items-center gap-2 transition-colors"
                                     onClick={() => {
                                         setUserMenuOpen(false);
                                         handleLogout();
@@ -278,7 +360,7 @@ const Navbar = () => {
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
                                     </svg>
                                     <span>{t('logout')}</span>
-                                </div>
+                                </button>
                             </div>
                         )}
                     </div>
@@ -295,8 +377,12 @@ const Navbar = () => {
             {/* Mobile Menu Button */}
             <div className="flex items-center gap-3 lg:hidden relative z-10">
                 {isSignedIn && userData && (
-                    <div
+                    <button
+                        type="button"
                         data-menu-trigger="true"
+                        aria-haspopup="menu"
+                        aria-expanded={userMenuOpen}
+                        aria-label="Account menu"
                         className="w-8 h-8 rounded-full bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] p-0.5 overflow-hidden flex items-center justify-center relative group cursor-pointer"
                         onClick={() => setUserMenuOpen(!userMenuOpen)}
                         title="Profile"
@@ -313,24 +399,34 @@ const Navbar = () => {
                             </div>
                         )}
                         <span className="absolute -bottom-6 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">{t('profile')}</span>
-                    </div>
+                    </button>
                 )}
 
                 <button
+                    type="button"
+                    aria-label="Toggle navigation menu"
+                    aria-expanded={isMenuOpen}
                     onClick={() => setIsMenuOpen(!isMenuOpen)}
                     className="p-1.5 rounded-md bg-gray-800/50 hover:bg-gray-800 transition-colors duration-300"
                 >
                     <img
                         src={assets.menuIcon}
-                        alt="Menu"
+                        alt=""
+                        aria-hidden="true"
                         className="h-4 invert"
                     />
                 </button>
             </div>
 
             {/* Mobile Menu - Updated to show Dashboard only for admin */}
-            <div className={`fixed top-0 left-0 w-full h-screen bg-gray-900/95 backdrop-blur-md text-base flex flex-col lg:hidden items-center justify-center gap-6 font-medium text-white transition-all duration-500 z-50 ${isMenuOpen ? "translate-x-0" : "-translate-x-full"}`}>
+            <div
+              inert={!isMenuOpen}
+              onClick={(e) => { if (e.target === e.currentTarget) setIsMenuOpen(false); }}
+              className={`fixed top-0 left-0 w-full h-screen bg-gray-900/95 backdrop-blur-md text-base flex flex-col lg:hidden items-center justify-center gap-6 font-medium text-white transition-all duration-500 z-50 ${isMenuOpen ? "translate-x-0" : "-translate-x-full"}`}
+            >
                 <button
+                    type="button"
+                    aria-label="Close menu"
                     className="absolute top-4 right-4 text-white hover:text-[#BF953F] transition-colors duration-300"
                     onClick={() => setIsMenuOpen(false)}
                 >
@@ -348,28 +444,52 @@ const Navbar = () => {
                     <span className="font-medium text-sm">+91 8015924647</span>
                 </a>
 
-                {navLinks.map((link, i) => (
-                    <div
-                        key={i}
-                        onClick={() => handleNavigation(link.path)}
-                        className="group cursor-pointer text-lg text-white transition-all duration-300 relative px-4 py-2 hover:scale-105"
+                {navLinks.map((link) => (
+                    <NavLink
+                        key={link.path}
+                        to={link.path}
+                        end={link.path === '/'}
+                        onClick={handleNavClick(link.path)}
+                        className="group cursor-pointer text-lg transition-all duration-300 relative px-4 py-2 hover:scale-105"
                     >
-                        <span className="relative z-10 transition-colors duration-300 group-hover:text-[#BF953F]">{link.name}</span>
-                        <div className="absolute bottom-0 left-0 w-0 h-0.5 bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] group-hover:w-full transition-all duration-300 ease-out"></div>
-                    </div>
+                        {({ isActive }) => (
+                            <>
+                                <span className={`relative z-10 transition-colors duration-300 ${isActive ? 'text-[#BF953F]' : 'text-white group-hover:text-[#BF953F]'}`}>{link.name}</span>
+                                <div className={`absolute bottom-0 left-0 h-0.5 bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] transition-all duration-300 ease-out ${isActive ? 'w-full' : 'w-0 group-hover:w-full'}`}></div>
+                            </>
+                        )}
+                    </NavLink>
                 ))}
+
+                {/* WhatsApp lives in the menu on small screens so it never
+                    covers the page content like the old floating button did. */}
+                <div className="flex items-center gap-3">
+                    <a
+                        href={WHATSAPP_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-2 rounded-full bg-green-500 px-4 py-2 text-sm font-medium text-white"
+                    >
+                        <MessageCircle className="w-4 h-4" aria-hidden="true" /> WhatsApp
+                    </a>
+                </div>
 
                 {/* My Bookings option removed from hamburger menu since it's already in the avatar dropdown */}
 
                 {/* Show Dashboard button for admin in mobile menu instead of My Bookings */}
                 {isSignedIn && userData && isAdmin && (
-                    <div
-                        onClick={() => handleNavigation('/dashboard')}
+                    <NavLink
+                        to="/dashboard"
+                        onClick={handleNavClick('/dashboard')}
                         className="group cursor-pointer text-lg text-white transition-all duration-300 relative px-4 py-2 hover:scale-105"
                     >
-                        <span className="relative z-10 transition-colors duration-300 group-hover:text-[#BF953F]">Dashboard</span>
-                        <div className="absolute bottom-0 left-0 w-0 h-0.5 bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] group-hover:w-full transition-all duration-300 ease-out"></div>
-                    </div>
+                        {({ isActive }) => (
+                            <>
+                                <span className={`relative z-10 transition-colors duration-300 ${isActive ? 'text-[#BF953F]' : 'group-hover:text-[#BF953F]'}`}>Dashboard</span>
+                                <div className={`absolute bottom-0 left-0 h-0.5 bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] transition-all duration-300 ease-out ${isActive ? 'w-full' : 'w-0 group-hover:w-full'}`}></div>
+                            </>
+                        )}
+                    </NavLink>
                 )}
 
                 {isSignedIn && userData ? (
@@ -399,31 +519,29 @@ const Navbar = () => {
             {userMenuOpen && isSignedIn && userData && (
                 <div ref={mobileMenuRef} className="lg:hidden fixed top-16 right-4 w-48 bg-gray-900/95 backdrop-blur-md rounded-lg shadow-lg py-2 z-50 ring-1 ring-[#BF953F]/20">
                     <button
+                        type="button"
+                        aria-label="Close menu"
                         onClick={() => setUserMenuOpen(false)}
                         className="absolute top-2 right-2 p-1 rounded-full text-white hover:text-[#BF953F] transition-colors"
                     >
                         <CloseIcon />
                     </button>
                     {!isAdmin && (
-                        <div
+                        <Link
+                            to="/my-bookings"
                             className="px-4 py-2 text-white hover:text-[#BF953F] cursor-pointer flex items-center gap-2 transition-colors"
-                            onClick={() => {
-                                setUserMenuOpen(false);
-                                handleNavigation('/my-bookings');
-                            }}
+                            onClick={() => setUserMenuOpen(false)}
                         >
                             <BookIcon />
                             <span>{t('my_bookings')}</span>
-                        </div>
+                        </Link>
                     )}
 
                     {isAdmin && (
-                        <div
+                        <Link
+                            to="/dashboard"
                             className="px-4 py-2 text-white hover:text-[#BF953F] cursor-pointer flex items-center gap-2 transition-colors"
-                            onClick={() => {
-                                setUserMenuOpen(false);
-                                handleNavigation('/dashboard');
-                            }}
+                            onClick={() => setUserMenuOpen(false)}
                         >
                             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                                 <path d="M4 4H10V10H4V4Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -432,12 +550,13 @@ const Navbar = () => {
                                 <path d="M14 14H20V20H14V14Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                             </svg>
                             <span>{t('dashboard')}</span>
-                        </div>
+                        </Link>
                     )}
 
                     <hr className="my-1 border-[#BF953F]/20" />
-                    <div
-                        className="px-4 py-2 text-red-400 hover:text-red-300 cursor-pointer flex items-center gap-2 transition-colors"
+                    <button
+                        type="button"
+                        className="w-full text-left px-4 py-2 text-red-400 hover:text-red-300 cursor-pointer flex items-center gap-2 transition-colors"
                         onClick={() => {
                             setUserMenuOpen(false);
                             handleLogout();
@@ -447,7 +566,7 @@ const Navbar = () => {
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
                         </svg>
                         <span>{t('logout')}</span>
-                    </div>
+                    </button>
                 </div>
             )}
         </nav>

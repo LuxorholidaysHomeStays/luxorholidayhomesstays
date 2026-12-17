@@ -17,18 +17,6 @@ const generateSitemap = () => {
       priority: '1.0'
     },
     {
-      url: '/chennai-villas',
-      lastMod: new Date().toISOString().split('T')[0],
-      changeFreq: 'weekly',
-      priority: '0.9'
-    },
-    {
-      url: '/pondicherry-villas',
-      lastMod: new Date().toISOString().split('T')[0],
-      changeFreq: 'weekly',
-      priority: '0.9'
-    },
-    {
       url: '/about',
       lastMod: new Date().toISOString().split('T')[0],
       changeFreq: 'monthly',

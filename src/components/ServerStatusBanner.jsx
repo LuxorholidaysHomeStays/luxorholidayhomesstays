@@ -16,7 +16,9 @@ export default function ServerStatusBanner() {
         <div className="flex items-center gap-2 font-medium">
           <AlertTriangle className="h-4 w-4 text-yellow-200 flex-shrink-0 animate-pulse" />
           <span>
-            <strong>We will be back soon!</strong> Our booking &amp; search server is temporarily down for maintenance. Active sessions have been safely signed out.
+            <strong>We will be back soon!</strong> Reconnecting automatically — our booking &amp; search
+            server is temporarily unavailable. Your session is safe and this page will refresh itself
+            as soon as the server is back.
           </span>
         </div>
         <button
@@ -25,7 +27,7 @@ export default function ServerStatusBanner() {
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 hover:bg-white/30 text-white font-semibold transition-colors disabled:opacity-60 cursor-pointer"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} />
-          <span>{checking ? "Checking..." : "Retry"}</span>
+          <span>{checking ? "Reconnecting..." : "Retry now"}</span>
         </button>
       </div>
     </div>

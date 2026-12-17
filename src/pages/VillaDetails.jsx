@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react"
+import { friendlyErrorMessage } from "../utils/apiClient"
 import { useNavigate, useParams, useLocation } from "react-router-dom"
 import { toast } from "../utils/toast"
 import { X, MapPin, Users, Bed, Bath, Star, Heart, Share, ArrowLeft, ChevronRight } from "lucide-react"
@@ -12,193 +13,9 @@ import axios from "axios"
 // Import existing dependencies
 import { useAuth } from "../context/AuthContext"
 import { API_BASE_URL, requireApiBaseUrl } from "../config/api"
-import { getVillaPricing } from "../data/villa-pricing.jsx"
-import { getBestMatchingVillaImages } from "../utils/villaImageUtils"
-
-// Import all villa images (keeping existing imports)
-import AP1 from "/AmrithPalace/AP1.jpg"
-import AP2 from "/AmrithPalace/AP2.jpg"
-import AP3 from "/AmrithPalace/AP3.jpg"
-import AP4 from "/AmrithPalace/AP4.jpg"
-import AP5 from "/AmrithPalace/AP5.jpg"
-import AP6 from "/AmrithPalace/AP6.jpg"
-import AP7 from "/AmrithPalace/AP7.jpg"
-import AP8 from "/AmrithPalace/AP8.jpg"
-import AP9 from "/AmrithPalace/AP9.jpg"
-import AP10 from "/AmrithPalace/AP10.jpg"
-import AP11 from "/AmrithPalace/AP11.jpg"
-import AP12 from "/AmrithPalace/AP12.jpg"
-import AP13 from "/AmrithPalace/AP13.jpg"
-import AP14 from "/AmrithPalace/AP14.jpg"
-import AP15 from "/AmrithPalace/AP15.jpg"
-import AP16 from "/AmrithPalace/AP16.jpg"
-import AP17 from "/AmrithPalace/AP17.jpg"
-import AP18 from "/AmrithPalace/AP18.jpg"
-import AP19 from "/AmrithPalace/AP19.jpg"
-import AP20 from "/AmrithPalace/AP20.jpg"
-import AP21 from "/AmrithPalace/AP21.jpg"
-import AP22 from "/AmrithPalace/AP22.jpg"
-import AP23 from "/AmrithPalace/AP23.jpg"
-import AP24 from "/AmrithPalace/AP24.jpg"
-import AP25 from "/AmrithPalace/AP25.jpg"
-import AP26 from "/AmrithPalace/AP26.jpg"
-import AP27 from "/AmrithPalace/AP27.jpg"
-import AP28 from "/AmrithPalace/AP28.jpg"
-import AP29 from "/AmrithPalace/AP29.jpg"
-import AP30 from "/AmrithPalace/AP30.jpg"
-
-// East Coast Villa Images
-import EC1 from "/eastcoastvilla/EC1.jpg"
-import EC2 from "/eastcoastvilla/EC2.jpg"
-import EC3 from "/eastcoastvilla/EC3.jpg"
-import EC4 from "/eastcoastvilla/EC4.jpg"
-import EC5 from "/eastcoastvilla/EC5.jpg"
-import EC6 from "/eastcoastvilla/EC6.jpg"
-import EC7 from "/eastcoastvilla/EC7.jpg"
-import EC8 from "/eastcoastvilla/EC8.jpg"
-import EC9 from "/eastcoastvilla/EC9.jpg"
-import EC10 from "/eastcoastvilla/EC10.jpg"
-import EC11 from "/eastcoastvilla/EC11.jpg"
-import EC12 from "/eastcoastvilla/EC12.jpg"
-import EC13 from "/eastcoastvilla/EC13.jpg"
-import EC14 from "/eastcoastvilla/EC14.jpg"
-import EC15 from "/eastcoastvilla/EC15.jpg"
-
-// Empire Anand Villa Samudra Images
-import anandvilla1 from "/empireanandvillasamudra/anandvilla1.jpg"
-import anandvilla2 from "/empireanandvillasamudra/anandvilla2.jpg"
-import anandvilla3 from "/empireanandvillasamudra/anandvilla3.jpg"
-import anandvilla4 from "/empireanandvillasamudra/anandvilla4.jpg"
-import anandvilla5 from "/empireanandvillasamudra/anandvilla5.jpg"
-import anandvilla6 from "/empireanandvillasamudra/anandvilla6.jpg"
-import anandvilla7 from "/empireanandvillasamudra/anandvilla7.jpg"
-import anandvilla8 from "/empireanandvillasamudra/anandvilla8.jpg"
-import anandvilla9 from "/empireanandvillasamudra/anandvilla9.jpg"
-import anandvilla10 from "/empireanandvillasamudra/anandvilla10.jpg"
-import anandvilla11 from "/empireanandvillasamudra/anandvilla11.jpg"
-import anandvilla12 from "/empireanandvillasamudra/anandvilla12.jpg"
-import anandvilla13 from "/empireanandvillasamudra/anandvilla13.jpg"
-import anandvilla14 from "/empireanandvillasamudra/anandvilla14.jpg"
-import anandvilla15 from "/empireanandvillasamudra/anandvilla15.jpg"
-import anandvilla16 from "/empireanandvillasamudra/anandvilla16.jpg"
-
-// Opal Villa Images
-import opal1 from "/opal/opal1.jpg"
-import opal2 from "/opal/opal2.jpg"
-import opal3 from "/opal/opal3.jpg"
-import opal4 from "/opal/opal4.jpg"
-import opal5 from "/opal/opal5.jpg"
-import opal6 from "/opal/opal6.jpg"
-import opal7 from "/opal/opal7.jpg"
-import opal8 from "/opal/opal8.jpg"
-import opal9 from "/opal/opal9.jpg"
-import opal10 from "/opal/opal10.jpg"
-import opal11 from "/opal/opal11.jpg"
-import opal12 from "/opal/opal12.jpg"
-import opal13 from "/opal/opal13.jpg"
-import opal14 from "/opal/opal14.jpg"
-import opal15 from "/opal/opal15.jpg"
-import opal16 from "/opal/opal16.jpg"
-import opal17 from "/opal/opal17.jpg"
-import opal18 from "/opal/opal18.jpg"
-import opal19 from "/opal/opal19.jpg"
-import opal20 from "/opal/opal20.jpg"
-import opal21 from "/opal/opal21.jpg"
-import opal22 from "/opal/opal22.jpg"
-
-// Villa image collections
-const villaImageCollections = {
-  "Amrith Palace": [
-    AP1,
-    AP2,
-    AP3,
-    AP4,
-    AP5,
-    AP6,
-    AP7,
-    AP8,
-    AP9,
-    AP10,
-    AP11,
-    AP12,
-    AP13,
-    AP14,
-    AP15,
-    AP16,
-    AP17,
-    AP18,
-    AP19,
-    AP20,
-    AP21,
-    AP22,
-    AP23,
-    AP24,
-    AP25,
-    AP26,
-    AP27,
-    AP28,
-    AP29,
-    AP30,
-  ],
-  "East Coast Villa": [EC1, EC2, EC3, EC4, EC5, EC6, EC7, EC8, EC9, EC10, EC11, EC12, EC13, EC14, EC15],
-  "Empire Anand Villa Samudra": [
-    anandvilla1,
-    anandvilla2,
-    anandvilla3,
-    anandvilla4,
-    anandvilla5,
-    anandvilla6,
-    anandvilla7,
-    anandvilla8,
-    anandvilla9,
-    anandvilla10,
-    anandvilla11,
-    anandvilla12,
-    anandvilla13,
-    anandvilla14,
-    anandvilla15,
-    anandvilla16,
-  ],
-  "Opal Villa": [
-    opal5, opal1, opal2, opal3, opal4, opal6, opal7, opal8, opal9, opal10,
-    opal11, opal12, opal13, opal14, opal15, opal16, opal17, opal18, opal19, opal20,
-    opal21, opal22
-  ],
-  "Hermes Villa 4Bhk": [
-    "/hermesvilla/hermes1.jpg", "/hermesvilla/hermes2.jpg", "/hermesvilla/hermes3.jpg", "/hermesvilla/hermes4.jpg",
-    "/hermesvilla/hermes5.jpg", "/hermesvilla/hermes6.jpg", "/hermesvilla/hermes7.jpg", "/hermesvilla/hermes8.jpg",
-    "/hermesvilla/hermes9.jpg", "/hermesvilla/hermes10.jpg", "/hermesvilla/hermes11.jpg", "/hermesvilla/hermes12.jpg",
-    "/hermesvilla/hermes13.jpg", "/hermesvilla/hermes14.jpg", "/hermesvilla/hermes15.jpg", "/hermesvilla/hermes16.jpg",
-    "/hermesvilla/hermes17.jpg", "/hermesvilla/hermes18.jpg", "/hermesvilla/hermes19.jpg", "/hermesvilla/hermes20.jpg",
-    "/hermesvilla/hermes21.jpg"
-  ],
-  "Ram New Water Villa 5Bhk": [
-    "/ramnewwatervilla/ramnew1.jpg", "/ramnewwatervilla/ramnew2.jpg", "/ramnewwatervilla/ramnew3.jpg", "/ramnewwatervilla/ramnew4.jpg",
-    "/ramnewwatervilla/ramnew5.jpg", "/ramnewwatervilla/ramnew6.jpg", "/ramnewwatervilla/ramnew7.jpg", "/ramnewwatervilla/ramnew8.jpg",
-    "/ramnewwatervilla/ramnew9.jpg", "/ramnewwatervilla/ramnew10.jpg", "/ramnewwatervilla/ramnew11.jpg", "/ramnewwatervilla/ramnew12.jpg",
-    "/ramnewwatervilla/ramnew13.jpg", "/ramnewwatervilla/ramnew14.jpg", "/ramnewwatervilla/ramnew15.jpg", "/ramnewwatervilla/ramnew16.jpg",
-    "/ramnewwatervilla/ramnew17.jpg", "/ramnewwatervilla/ramnew18.jpg", "/ramnewwatervilla/ramnew19.jpg", "/ramnewwatervilla/ramnew20.jpg",
-    "/ramnewwatervilla/ramnew21.jpg"
-  ],
-  "Rooftop Villa 2Bhk": [
-    "/rooftopvilla/rooftop1.jpg", "/rooftopvilla/rooftop2.jpg", "/rooftopvilla/rooftop3.jpg", "/rooftopvilla/rooftop4.jpg",
-    "/rooftopvilla/rooftop5.jpg", "/rooftopvilla/rooftop6.jpg", "/rooftopvilla/rooftop7.jpg", "/rooftopvilla/rooftop8.jpg",
-    "/rooftopvilla/rooftop9.jpg", "/rooftopvilla/rooftop10.jpg", "/rooftopvilla/rooftop11.jpg", "/rooftopvilla/rooftop12.jpg",
-    "/rooftopvilla/rooftop13.jpg", "/rooftopvilla/rooftop14.jpg", "/rooftopvilla/rooftop15.jpg", "/rooftopvilla/rooftop16.jpg",
-    "/rooftopvilla/rooftop17.jpg", "/rooftopvilla/rooftop18.jpg", "/rooftopvilla/rooftop19.jpg", "/rooftopvilla/rooftop20.jpg",
-    "/rooftopvilla/rooftop21.jpg", "/rooftopvilla/rooftop22.jpg", "/rooftopvilla/rooftop23.jpg"
-  ]
-};
-
-const loadRazorpayScript = () => {
-  return new Promise((resolve) => {
-    const script = document.createElement("script")
-    script.src = "https://checkout.razorpay.com/v1/checkout.js"
-    script.onload = () => resolve(true)
-    script.onerror = () => resolve(false)
-    document.body.appendChild(script)
-  })
-}
+import { getBestMatchingVillaImages, withCoverFirst } from "../utils/villaImageUtils"
+import { fetchVillaOffers, lowestOfferAmountForDate } from "../utils/offersApi"
+import { useServerRecovery } from "../context/ServerStatusContext"
 
 export default function VillaDetails() {
   const { id } = useParams()
@@ -208,82 +25,52 @@ export default function VillaDetails() {
   const isSignedIn = !!authToken && !!userData
 
   const [villa, setVilla] = useState(location.state?.villa || null)
+  const [villaOffers, setVillaOffers] = useState([])
+  const [offersError, setOffersError] = useState(false)
+  const offersReloadRef = useRef(null)
+  useEffect(() => {
+    if (!villa?.name) return
+    let cancelled = false
+    const loadOffers = () => {
+      fetchVillaOffers(villa.name).then((res) => {
+        if (cancelled) return
+        setVillaOffers(res.offers || [])
+        setOffersError(res.success === false)
+      })
+    }
+    offersReloadRef.current = loadOffers
+    loadOffers()
+    return () => { cancelled = true; offersReloadRef.current = null }
+  }, [villa?.name])
+  const headerOfferPrice = (() => {
+    if (!villa?.name) return 0
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+    return lowestOfferAmountForDate(villaOffers, villa.name, today)
+  })()
   const [loading, setLoading] = useState(!location.state?.villa)
   const [error, setError] = useState(null)
+  const [notFound, setNotFound] = useState(false)
+  // Refetch villa data, offers and blocked dates automatically when the
+  // server recovers from an outage. Without this, a villa painted from
+  // navigation state stayed on screen with no offers/calendar availability.
+  useServerRecovery(() => {
+    fetchVillaDetails(true)
+    offersReloadRef.current?.()
+    const vid = villaRef.current?._id || villaRef.current?.id
+    if (vid) fetchBlockedDates(vid, true)
+  })
   const [isSaved, setIsSaved] = useState(false)
   const [blockedDates, setBlockedDates] = useState([])
+  const [blockedDatesError, setBlockedDatesError] = useState(false)
+  const blockedFetchRef = useRef({ villaId: null, at: 0 })
 
   const [checkInDate, setCheckInDate] = useState("")
   const [checkOutDate, setCheckOutDate] = useState("")
   const [adults, setAdults] = useState(1)
   const [children, setChildren] = useState(0)
   const [infants, setInfants] = useState(0)
-  const [bookingLoading, setBookingLoading] = useState(false)
-  const [paymentProcessing, setPaymentProcessing] = useState(false)
   const [showBookingModal, setShowBookingModal] = useState(false)
-  const isBookingInProgress = useRef(false)
 
-
-  const [activeSection, setActiveSection] = useState("overview")
-  const [showAllAmenities, setShowAllAmenities] = useState(false)
-
-  // New state variables for booking step and address
-  const [bookingStep, setBookingStep] = useState(1)
-  const [bookingAddress, setBookingAddress] = useState({
-    street: "",
-    country: "",
-    state: "",
-    city: "",
-    zipCode: ""
-  })
-
-  // New state to track when the unified calendar is open
-  const [calendarOpen, setCalendarOpen] = useState(false)
-
-  // New state to track if we're fetching address info
-  const [loadingAddressInfo, setLoadingAddressInfo] = useState(false)
-
-  // Function to fetch user's address information from backend
-  const fetchUserAddress = async () => {
-    if (!isSignedIn || !authToken) return;
-
-    try {
-      setLoadingAddressInfo(true);
-      const token = authToken || localStorage.getItem('authToken');
-
-      if (!token) {
-        console.log("No auth token available for fetching address");
-        return;
-      }
-
-      const response = await axios.get(`${API_BASE_URL}/api/users/profile`, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
-
-      const user = response.data?.user || response.data;
-      if (user && user.address) {
-        let addrObj = { street: "", city: "", state: "", country: "", zipCode: "" };
-        if (typeof user.address === "string") {
-          try {
-            addrObj = JSON.parse(user.address);
-          } catch {
-            addrObj.street = user.address;
-          }
-        } else if (typeof user.address === "object") {
-          addrObj = user.address;
-        }
-        console.log("Found user address info:", addrObj);
-        setBookingAddress(addrObj);
-      }
-    } catch (error) {
-      // Just log the error but don't show to user since this is just an enhancement
-      console.error("Error fetching user address info:", error.response?.data || error.message);
-    } finally {
-      setLoadingAddressInfo(false);
-    }
-  };
 
   // Function to check if villa is in user's favorites
   const checkIfVillaIsSaved = async () => {
@@ -304,19 +91,24 @@ export default function VillaDetails() {
         );
         setIsSaved(isFavorite);
       }
-    } catch (error) {
-      console.error("Error checking favorites:", error.response?.data || error.message);
+    } catch {
+      // An expired session (or a transient failure) must not break the page —
+      // the Save button simply stays in its default state.
     }
   };
 
+  const savedBusyRef = useRef(false)
+
   // Function to toggle save/unsave villa
   const handleSaveVilla = async () => {
+    if (savedBusyRef.current) return
     if (!isSignedIn) {
       toast.info("Please log in to save this villa to your favorites.");
       navigate("/sign-in?redirect=" + encodeURIComponent(window.location.pathname));
       return;
     }
 
+    savedBusyRef.current = true
     try {
       if (isSaved) {
         // Remove from favorites
@@ -346,25 +138,32 @@ export default function VillaDetails() {
         toast.success("Villa added to your favorites!");
       }
     } catch (error) {
-      console.error("Error updating favorites:", error.response?.data || error.message);
+      if (error?.response?.status === 401) {
+        toast.error("Your session has expired. Please sign in again.");
+        navigate("/sign-in?redirect=" + encodeURIComponent(window.location.pathname));
+        return;
+      }
       toast.error("There was a problem updating your favorites. Please try again.");
+    } finally {
+      savedBusyRef.current = false
     }
   };
 
-  // When user signs in, fetch their address and check if villa is saved
+  // When user signs in, check if villa is saved
   useEffect(() => {
     if (isSignedIn && authToken) {
-      fetchUserAddress();
       if (villa && (villa._id || villa.id)) {
         checkIfVillaIsSaved();
       }
     }
   }, [isSignedIn, authToken, villa]);
 
-  const fetchVillaDetails = async () => {
+  const villaRef = useRef(null)
+
+  const fetchVillaDetails = async (background = false) => {
     try {
       requireApiBaseUrl()
-      setLoading(true)
+      if (!background) setLoading(true)
       let response = await fetch(`${API_BASE_URL}/api/villas/${id}`)
       if (!response.ok) {
         const roomsResponse = await fetch(`${API_BASE_URL}/api/rooms/${id}`)
@@ -374,282 +173,98 @@ export default function VillaDetails() {
       }
 
       if (!response.ok) {
-        throw new Error(`Villa not found (${response.status})`)
+        const notFound = new Error(`Villa not found (${response.status})`)
+        notFound.status = response.status
+        throw notFound
       }
 
       const data = await response.json()
-      const rawVilla = data.villa || data.room || data.data || data;
+      const rawVilla = data.villa || data.room || data.data || data
 
       const villaName = rawVilla.name || "Unknown Villa"
-      let images = []
-
-      // Get images based on villa name or collection
-      images = getBestMatchingVillaImages(villaName)
+      const localImages = getBestMatchingVillaImages(villaName)
 
       const isOpal = villaName.trim().toLowerCase() === "opal villa";
-      const weekendPrice = isOpal ? 65000 : (Number(rawVilla.weekendprice) || Number(rawVilla.weekendPrice) || 0);
-      const weekdayPrice = isOpal ? 40000 : (Number(rawVilla.price) || Number(rawVilla.weekdayPrice) || 0);
+      const weekendPrice = isOpal ? 45000 : (Number(rawVilla.weekendprice) || Number(rawVilla.weekendPrice) || 0);
+      const weekdayPrice = isOpal ? 40000 : (Number(rawVilla.weekdayPrice) || Number(rawVilla.price) || 0);
 
 
       const transformedVilla = {
         id: rawVilla._id || rawVilla.id || id,
         _id: rawVilla._id || rawVilla.id || id,
         name: rawVilla.name || villaName,
-        location: rawVilla.location || "Perur ECR, Chennai",
+        location: rawVilla.location || "",
         price: weekdayPrice,
         weekdayPrice: weekdayPrice,
         weekendPrice: weekendPrice,
         weekendprice: weekendPrice,
-        description: rawVilla.description || "Luxury villa with all modern amenities for a comfortable stay.",
-        longDescription: rawVilla.longDescription || "Experience unparalleled luxury in our stunning villa...",
-        images: (rawVilla.images && rawVilla.images.length > 0) ? rawVilla.images : images,
-        guests: isOpal ? 10 : (rawVilla.guests || rawVilla.capacity || 10),
-        capacity: isOpal ? 10 : (rawVilla.guests || rawVilla.capacity || 10),
-        bedrooms: rawVilla.bedrooms || 4,
-        bathrooms: rawVilla.bathrooms || rawVilla.bedrooms || 4,
-        rating: rawVilla.rating || 4.8,
+        description: rawVilla.description || "",
+        longDescription: rawVilla.longDescription || "",
+        images: (rawVilla.images && rawVilla.images.length > 0) ? withCoverFirst(rawVilla.images, rawVilla.mainImage) : localImages,
+        mainImage: rawVilla.mainImage || rawVilla.images?.[0] || null,
+        guests: Number(rawVilla.guests || rawVilla.capacity) || 0,
+        capacity: Number(rawVilla.guests || rawVilla.capacity) || 0,
+        bedrooms: Number(rawVilla.bedrooms) || 0,
+        bathrooms: Number(rawVilla.bathrooms) || 0,
+        rating: Number(rawVilla.rating) || 0,
         amenities: rawVilla.amenities || [],
         type: rawVilla.type || "VILLA",
       }
 
+      villaRef.current = transformedVilla
       setVilla(transformedVilla)
+      setError(null)
+      setNotFound(false)
       setLoading(false)
     } catch (error) {
-      setError(error.message)
+      // A background refresh failure must not blank a villa we already have
+      // on screen (e.g. painted from navigation state). Only surface the
+      // error screen when there is nothing to show.
+      if (!villaRef.current) {
+        setNotFound(error?.status === 404)
+        setError(friendlyErrorMessage(error, "Unable to load this villa. Please try again."))
+      }
       setLoading(false)
     }
   }
 
   // Fetch blocked dates for the villa
-  const fetchBlockedDates = async (villaId) => {
+  const blockedErrorToastedRef = useRef(false)
+  const fetchBlockedDates = async (villaId, force = false) => {
+    // Dedupe: several effects call this for the same villa on mount; one
+    // in-flight/recent fetch within 10s is enough unless `force` is set.
+    const now = Date.now()
+    const last = blockedFetchRef.current
+    if (!force && last.villaId === villaId && now - last.at < 10000) return
+    blockedFetchRef.current = { villaId, at: now }
     try {
       requireApiBaseUrl()
-      console.log("[VILLA DETAILS] Fetching blocked dates for villa:", villaId)
+      
       const response = await fetch(`${API_BASE_URL}/api/bookings/blocked-dates/${villaId}`)
       if (response.ok) {
         const data = await response.json()
-        console.log("[VILLA DETAILS] Received blocked dates:", data.blockedDates)
-        console.log("[VILLA DETAILS] Blocked dates count:", data.blockedDates?.length || 0)
-
-        // Log types of blocked dates
-        if (data.blockedDates && data.blockedDates.length > 0) {
-          const bookingBlocks = data.blockedDates.filter(d => d.type === 'booking');
-          const adminBlocks = data.blockedDates.filter(d => d.type === 'blocked');
-          console.log(`[VILLA DETAILS] ${bookingBlocks.length} booking blocks, ${adminBlocks.length} admin blocks`);
-        }
-
+        blockedErrorToastedRef.current = false
+        setBlockedDatesError(false)
         setBlockedDates(data.blockedDates || [])
       } else {
-        console.error("Failed to fetch blocked dates")
         setBlockedDates([])
+        setBlockedDatesError(true)
+        if (!blockedErrorToastedRef.current) {
+          blockedErrorToastedRef.current = true
+          toast.warning("We couldn't load booked dates right now — some dates may already be taken. Please try again in a moment.")
+        }
       }
-    } catch (error) {
-      console.error("Error fetching blocked dates:", error)
+    } catch {
       setBlockedDates([])
+      setBlockedDatesError(true)
+      // Warn once per outage streak — the 30s availability refresh would
+      // otherwise repeat the same toast every half minute.
+      if (!blockedErrorToastedRef.current) {
+        blockedErrorToastedRef.current = true
+        toast.warning("We couldn't load booked dates right now — some dates may already be taken. Please try again in a moment.")
+      }
     }
   }
-
-  // Utility function to convert date ranges to individual dates (if needed in future)
-  const getDatesBetween = (start, end) => {
-    const dates = []
-    const current = new Date(start)
-    const endDate = new Date(end)
-    while (current <= endDate) {
-      dates.push(new Date(current))
-      current.setDate(current.getDate() + 1)
-    }
-    return dates
-  }
-
-
-  const handleBookNow = async (bookingData = {}) => {
-    if (!isSignedIn) {
-      const bookingState = {
-        villaId: villa._id || villa.id,
-        villaName: villa.name,
-        checkInDate,
-        checkOutDate,
-        checkInTime: bookingData.checkInTime || "14:00",
-        checkOutTime: bookingData.checkOutTime || "12:00",
-        adults,
-        children,
-        infants,
-        returnUrl: window.location.pathname + window.location.search,
-      }
-      localStorage.setItem("pendingBooking", JSON.stringify(bookingState))
-      toast.info("Please log in to book this villa. We've saved your booking details.");
-      navigate("/sign-in?redirect=booking")
-      return
-    }
-
-    if (!checkInDate || !checkOutDate) {
-      toast.warning("Please select check-in and check-out dates.");
-      return
-    }
-
-    if (!villa?.name) {
-      toast.error("Villa information is missing. Please refresh the page and try again.");
-      return
-    }
-
-    setBookingLoading(true)
-    setPaymentProcessing(true)
-    isBookingInProgress.current = true
-
-    try {
-      requireApiBaseUrl()
-
-      if (!checkInDate || !checkOutDate) {
-        throw new Error("Please select your check-in and check-out dates.")
-      }
-
-      // No amount is computed here. The server prices the stay (base plus service
-      // fee plus GST) and returns the order in paise, which is what Razorpay is
-      // launched with below -- a locally derived total was how the charged amount
-      // and the shown amount drifted apart.
-      const isScriptLoaded = await loadRazorpayScript()
-      if (!isScriptLoaded) {
-        throw new Error("Failed to load payment gateway. Please refresh and try again.")
-      }
-
-
-      // The backend is the pricing authority: it calculates the total from villa + dates
-      // and ignores any client-supplied amount. Sending villaId, checkIn, and checkOut
-      // lets the backend compute the correct price with service fee and GST.
-      const orderResponse = await fetch(`${API_BASE_URL}/api/payments/create-order`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({
-          villaId: villa.id || villa._id,
-          checkIn: checkInDate,
-          checkOut: checkOutDate,
-          package: bookingData?.package,
-          includeHorizonSuite: bookingData?.includeHorizonSuite,
-          notes: {
-            villaName: villa.name,
-            guestName: userData?.name || userData?.firstName || "Guest",
-          },
-        }),
-      })
-
-      const rawResponse = await orderResponse.text()
-      let orderData
-      try {
-        orderData = JSON.parse(rawResponse)
-      } catch (parseError) {
-        console.error("Failed to parse order response:", parseError)
-        throw new Error("Invalid response from server. Please try again later.")
-      }
-
-      if (!orderData.success || !orderData.order || !orderData.order.id) {
-        console.error("Invalid order data:", orderData)
-        throw new Error(orderData.message || "Unable to create payment order. Please try again.")
-      }
-
-
-      const keyId = orderData.keyId || orderData.key || import.meta.env.VITE_RAZORPAY_KEY
-      if (!keyId) {
-        throw new Error("The payment gateway is not configured for this site. Please contact us.")
-      }
-
-      const options = {
-        key: keyId,
-        amount: orderData.order.amount,
-        currency: orderData.order.currency || "INR",
-        name: "LuxorStay",
-        description: `Booking for ${villa.name}`,
-        order_id: orderData.order.id,
-        handler: async (response) => {
-          try {
-            requireApiBaseUrl()
-            const verifyResponse = await fetch(`${API_BASE_URL}/api/payments/verify`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${authToken}`,
-              },
-              body: JSON.stringify({
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_order_id: response.razorpay_order_id,
-                razorpay_signature: response.razorpay_signature,
-                bookingData: {
-                  villaId: villa._id || villa.id,
-                  villaName: villa.name,
-                  email: userData?.email,
-                  guestName: userData?.name || userData?.firstName || "Guest",
-                  checkIn: checkInDate,
-                  checkOut: checkOutDate,
-                  checkInTime: bookingData.checkInTime || "14:00",
-                  checkOutTime: bookingData.checkOutTime || "12:00",
-                  guests: adults + children,
-                  infants,
-                  package: bookingData?.package,
-                  includeHorizonSuite: bookingData?.includeHorizonSuite,
-                  // No amount or night count is sent: the server recomputes both
-                  // from the villa and dates and verifies the captured total.
-                  address: bookingData.address || {} // Include address data here
-                },
-              }),
-            })
-
-            const verifyRawResponse = await verifyResponse.text()
-            let verifyData
-            try {
-              verifyData = JSON.parse(verifyRawResponse)
-            } catch (parseError) {
-              console.error("Failed to parse verification response:", parseError)
-              throw new Error("Invalid response from server during verification")
-            }
-
-            if (verifyResponse.ok && verifyData.success) {
-
-              setCheckInDate("")
-              setCheckOutDate("")
-              setAdults(1)
-              setChildren(0)
-              setInfants(0)
-              toast.success("Booking Confirmed! Your payment was successful.");
-              navigate("/my-bookings", { replace: true });
-            } else {
-              throw new Error(verifyData.message || "Payment verification failed")
-            }
-          } catch (error) {
-            console.error("Payment verification error:", error)
-            toast.warning(`Payment processed, but trouble confirming: ${error.message}. Our team will contact you shortly.`);
-          } finally {
-            setPaymentProcessing(false)
-            setBookingLoading(false)
-            isBookingInProgress.current = false
-          }
-        },
-        modal: {
-          ondismiss: () => {
-            setPaymentProcessing(false)
-            setBookingLoading(false)
-            isBookingInProgress.current = false
-          },
-        },
-        prefill: {
-          name: userData?.name || "",
-          email: userData?.email || "",
-          contact: userData?.phone || "",
-        },
-      }
-
-      const razorpayInstance = new window.Razorpay(options)
-      razorpayInstance.open()
-    } catch (err) {
-      console.error("Booking error:", err)
-      toast.error(err.message || "There was a problem processing your booking.");
-      setPaymentProcessing(false)
-      setBookingLoading(false)
-      isBookingInProgress.current = false
-    }
-  }
-
 
   const handleDateChange = (checkIn, checkOut) => {
     setCheckInDate(checkIn)
@@ -673,13 +288,23 @@ export default function VillaDetails() {
         const villaName = navigationVilla.name || ""
         processedImages = getBestMatchingVillaImages(villaName)
       }
-      setVilla({ ...navigationVilla, images: processedImages })
+      processedImages = withCoverFirst(processedImages, navigationVilla.mainImage)
+      const painted = { ...navigationVilla, images: processedImages, mainImage: navigationVilla.mainImage || processedImages[0] || null }
+      villaRef.current = painted
+      setVilla(painted)
       setLoading(false)
       // Fetch blocked dates for this villa
       if (navigationVilla._id || navigationVilla.id) {
         fetchBlockedDates(navigationVilla._id || navigationVilla.id)
       }
+      // Painted instantly from navigation state — now refresh from the API
+      // so prices/amenities are never stale navigation copies.
+      fetchVillaDetails(true)
     } else if (id) {
+      if (villaRef.current && String(villaRef.current.id || villaRef.current._id || "") !== String(id)) {
+        villaRef.current = null
+        setVilla(null)
+      }
       fetchVillaDetails()
     }
   }, [id, location.state])
@@ -690,6 +315,26 @@ export default function VillaDetails() {
       fetchBlockedDates(villa._id || villa.id)
     }
   }, [villa])
+
+  // Keep availability fresh while the page stays open: other guests' 5-minute
+  // holds appear automatically (and expired ones drop out locally in the
+  // calendar). Refresh on focus and every 30s while the tab is visible.
+  useEffect(() => {
+    const vid = villa?._id || villa?.id
+    if (!vid) return
+    const refresh = () => {
+      if (document.visibilityState === "visible") fetchBlockedDates(vid, true)
+    }
+    const interval = setInterval(refresh, 30000)
+    window.addEventListener("focus", refresh)
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener("focus", refresh)
+      document.removeEventListener("visibilitychange", refresh)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [villa?._id, villa?.id])
 
   // Restore booking data if available
   useEffect(() => {
@@ -707,25 +352,32 @@ export default function VillaDetails() {
             if (bookingData.adults) setAdults(bookingData.adults);
             if (bookingData.children) setChildren(bookingData.children);
             if (bookingData.infants) setInfants(bookingData.infants);
-            if (bookingData.bookingStep) setBookingStep(bookingData.bookingStep);
-
-            // Also restore the address state
-            if (bookingData.address) {
-              setBookingAddress(bookingData.address);
-            }
-
-            // Remove the Swal.fire notification
             // Silently restore the user's previous state without interrupting their flow
 
             // Clear the stored data after restoring
             localStorage.removeItem('pendingBookingData');
           }
-        } catch (error) {
-          console.error("Error restoring booking data:", error);
+        } catch {
+          // Corrupt stored draft — ignore and drop it so it cannot break the page.
+          localStorage.removeItem('pendingBookingData');
         }
       }
     }
   }, [isSignedIn, id]);
+
+  // Booking modal: Escape closes, background scroll locks (and the page
+  // behind the modal is inert via the `inert` attributes below).
+  useEffect(() => {
+    if (!showBookingModal) return
+    const onKey = (e) => { if (e.key === "Escape") setShowBookingModal(false) }
+    window.addEventListener("keydown", onKey)
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      document.body.style.overflow = prevOverflow
+    }
+  }, [showBookingModal])
 
   // Loading state
   if (loading) {
@@ -758,8 +410,12 @@ export default function VillaDetails() {
               />
             </svg>
           </div>
-          <p className="text-2xl text-gray-700 mb-2 font-bold">Unable to Load Villa</p>
-          <p className="text-gray-500 mb-6">We encountered a problem while fetching villa data.</p>
+          <p className="text-2xl text-gray-700 mb-2 font-bold">{notFound ? "Villa Not Found" : "Unable to Load Villa"}</p>
+          <p className="text-gray-500 mb-6">
+            {notFound
+              ? "This villa may have been removed or the link is incorrect. Browse our other villas to find your stay."
+              : "We encountered a problem while fetching villa data. Please check your connection and try again."}
+          </p>
           <div className="flex gap-4 justify-center">
             <button
               onClick={() => navigate("/")}
@@ -768,7 +424,7 @@ export default function VillaDetails() {
               Back to Villas
             </button>
             <button
-              onClick={() => window.location.reload()}
+              onClick={() => { setError(null); setNotFound(false); fetchVillaDetails() }}
               className="bg-gray-200 text-gray-800 px-6 py-3 rounded-2xl hover:bg-gray-300 transition-colors font-medium"
             >
               Retry
@@ -783,13 +439,13 @@ export default function VillaDetails() {
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Villa Header Banner - Sits naturally below Navbar */}
-      <div className="w-full bg-gray-900 border-b border-gray-800">
+      <div className="w-full bg-gray-900 border-b border-gray-800" inert={showBookingModal}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 md:py-5">
           {/* Navigation & Actions */}
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-3">
               <button
-              onClick={() => navigate("/")}
+              onClick={() => navigate(-1)}
                 className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] transition-all duration-200 group text-sm"
               >
                 <ArrowLeft className="h-4 w-4 text-[#D4AF37] group-hover:-translate-x-1 transition-transform" />
@@ -798,7 +454,7 @@ export default function VillaDetails() {
 
               {/* Breadcrumb */}
               <div className="hidden md:flex items-center gap-2 text-sm text-gray-400">
-                <button onClick={() => navigate("/")} className="hover:text-[#D4AF37] transition-colors">
+                <button onClick={() => navigate("/home")} className="hover:text-[#D4AF37] transition-colors">
                   Home
                 </button>
                 <ChevronRight className="h-3.5 w-3.5 text-gray-500" />
@@ -812,20 +468,30 @@ export default function VillaDetails() {
 
             <div className="flex items-center gap-2">
               <button
+                type="button"
+                onClick={handleSaveVilla}
+                aria-label={isSaved ? "Remove from favorites" : "Save to favorites"}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 transition-all duration-200 text-sm cursor-pointer"
+              >
+                <Heart className={isSaved ? "h-4 w-4 text-red-500 fill-red-500" : "h-4 w-4 text-[#D4AF37]"} />
+                <span className="font-medium text-white hidden sm:inline">{isSaved ? "Saved" : "Save"}</span>
+              </button>
+              <button
                 className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 transition-all duration-200 text-sm cursor-pointer"
                 onClick={async () => {
                   const shareData = {
                     title: `${villa.name} - LuxorStay Holiday Homes`,
-                    text: `Check out this amazing villa: ${villa.name} in ${villa.location}. Starting from ₹${villa.price?.toLocaleString()}/night`,
+                    text: `Check out this amazing villa: ${villa.name} in ${villa.location}. Starting from ₹${Number(villa.price || 0).toLocaleString("en-IN")}/night`,
                     url: window.location.href,
                   };
 
-                  if (navigator.share && navigator.canShare && navigator.canShare(shareData)) {
+                  let canShare = false
+                  try { canShare = Boolean(navigator.share && navigator.canShare && navigator.canShare(shareData)) } catch { canShare = false }
+                  if (canShare) {
                     try {
                       await navigator.share(shareData);
                     } catch (err) {
                       if (err.name !== 'AbortError') {
-                        console.error('Error sharing:', err);
                         try {
                           await navigator.clipboard.writeText(window.location.href);
                           toast.success("Villa link copied to clipboard!");
@@ -866,21 +532,23 @@ export default function VillaDetails() {
                     every villa look rated when none had been. */}
                 <span className="font-semibold ml-1 text-white">{villa.rating ? Number(villa.rating).toFixed(1) : "New"}</span>
               </div>
-              <div className="text-gray-300 bg-white/10 rounded-lg px-2.5 py-1 flex items-center gap-1.5 backdrop-blur-sm">
-                <MapPin className="h-3.5 w-3.5 text-[#D4AF37]" />
-                <span>{villa.location}</span>
-              </div>
+              {villa.location && (
+                <div className="text-gray-300 bg-white/10 rounded-lg px-2.5 py-1 flex items-center gap-1.5 backdrop-blur-sm">
+                  <MapPin className="h-3.5 w-3.5 text-[#D4AF37]" />
+                  <span>{villa.location}</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      <div className="bg-white z-40">
+      <div className="bg-white z-40" inert={showBookingModal}>
         <VillaGallery villa={villa} />
       </div>
 
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4" inert={showBookingModal}>
         <div className="bg-white rounded-2xl border border-gray-200 p-4 grid grid-cols-2 md:grid-cols-4 gap-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg flex items-center justify-center">
@@ -888,7 +556,7 @@ export default function VillaDetails() {
             </div>
             <div>
               <p className="text-xs text-gray-500">Guests</p>
-              <p className="font-bold text-gray-900">{villa.capacity || villa.guests}</p>
+              <p className="font-bold text-gray-900">{villa.capacity || villa.guests || "—"}</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -897,7 +565,7 @@ export default function VillaDetails() {
             </div>
             <div>
               <p className="text-xs text-gray-500">Bedrooms</p>
-              <p className="font-bold text-gray-900">{villa.bedrooms}</p>
+              <p className="font-bold text-gray-900">{villa.bedrooms || "—"}</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -906,16 +574,26 @@ export default function VillaDetails() {
             </div>
             <div>
               <p className="text-xs text-gray-500">Bathrooms</p>
-              <p className="font-bold text-gray-900">{villa.bathrooms}</p>
+              <p className="font-bold text-gray-900">{villa.bathrooms || "—"}</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10  rounded-lg flex items-center justify-center">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 shrink-0 rounded-lg flex items-center justify-center">
               <span className="text-[#D4AF37] font-bold text-sm">₹</span>
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs text-gray-500">From</p>
-              <p className="font-bold text-gray-900">₹{villa.price?.toLocaleString()}</p>
+              {!(Number(villa.price) > 0) ? (
+                <p className="font-bold text-gray-900">Price on request</p>
+              ) : headerOfferPrice > 0 && headerOfferPrice < Number(villa.price) ? (
+                <p className="font-bold flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span className="line-through text-gray-400 font-normal text-sm">₹{Number(villa.price).toLocaleString("en-IN")}</span>
+                  <span className="text-green-600">₹{headerOfferPrice.toLocaleString("en-IN")}</span>
+                  <span className="align-middle text-[10px] font-semibold text-green-600 bg-green-50 border border-green-200 rounded px-1 py-0.5">Offer</span>
+                </p>
+              ) : (
+                <p className="font-bold text-gray-900">₹{Number(villa.price).toLocaleString("en-IN")}</p>
+              )}
             </div>
           </div>
         </div>
@@ -924,43 +602,15 @@ export default function VillaDetails() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 gap-8 min-h-[calc(100vh-4rem)]">
 
-        <div className="lg:col-span-2 order-2 lg:order-1">
+        <div className="lg:col-span-2 order-2 lg:order-1" inert={showBookingModal}>
           <VillaInfo
             villa={villa}
-            villaPricing={getVillaPricing(villa || {})}
-            onShowBookingModal={() => setShowBookingModal(true)}
-            activeSection={activeSection}
-            setActiveSection={setActiveSection}
           />
         </div>
 
-        {/* Booking Form Component */}
-        <div className="lg:col-span-1 order-1 lg:order-2">
-          <div className="hidden lg:block h-full">
-            <div className="sticky top-[calc(4rem+2rem)] transition-all duration-300">
-              <BookingForm
-                villa={villa}
-                checkInDate={checkInDate}
-                checkOutDate={checkOutDate}
-                onDateChange={handleDateChange}
-                adults={adults}
-                children={children}
-                infants={infants}
-                onGuestChange={handleGuestChange}
-                onBookNow={handleBookNow}
-                bookingLoading={bookingLoading}
-                paymentProcessing={paymentProcessing}
-                isSignedIn={isSignedIn}
-                userData={userData}
-                blockedDates={blockedDates}
-                initialBookingStep={bookingStep}
-                initialAddress={bookingAddress}
-                onCalendarVisibilityChange={setCalendarOpen}
-              />
-            </div>
-          </div>
-
-          <div className="lg:hidden">
+        {/* Booking Form Component (single responsive instance) */}
+        <div className="lg:col-span-1 order-1 lg:order-2" inert={showBookingModal}>
+          <div className="lg:sticky lg:top-[calc(4rem+2rem)] transition-all duration-300">
             <BookingForm
               villa={villa}
               checkInDate={checkInDate}
@@ -970,22 +620,24 @@ export default function VillaDetails() {
               children={children}
               infants={infants}
               onGuestChange={handleGuestChange}
-              onBookNow={handleBookNow}
-              bookingLoading={bookingLoading}
-              paymentProcessing={paymentProcessing}
               isSignedIn={isSignedIn}
               userData={userData}
               blockedDates={blockedDates}
-              initialBookingStep={bookingStep}
-              initialAddress={bookingAddress}
-              onCalendarVisibilityChange={setCalendarOpen}
+              blockedDatesError={blockedDatesError}
+              onRetryBlockedDates={() => {
+                const vid = villa?._id || villa?.id
+                if (vid) fetchBlockedDates(vid, true)
+              }}
+              offersError={offersError}
+              onRetryOffers={() => offersReloadRef.current?.()}
+              villaOffers={villaOffers}
             />
           </div>
         </div>
 
         {/* Booking Form Modal */}
         {showBookingModal && (
-          <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-label="Booking form" className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
             <div
               className="absolute inset-0 bg-black/40 backdrop-blur-sm"
               onClick={() => setShowBookingModal(false)}
@@ -1011,16 +663,17 @@ export default function VillaDetails() {
                   children={children}
                   infants={infants}
                   onGuestChange={handleGuestChange}
-                  onBookNow={handleBookNow}
-                  bookingLoading={bookingLoading}
-                  paymentProcessing={paymentProcessing}
                   isSignedIn={isSignedIn}
                   userData={userData}
                   blockedDates={blockedDates}
-                  isModal={true}
-                  initialBookingStep={bookingStep}
-                  initialAddress={bookingAddress}
-                  onCalendarVisibilityChange={setCalendarOpen}
+                  blockedDatesError={blockedDatesError}
+                  onRetryBlockedDates={() => {
+                    const vid = villa?._id || villa?.id
+                    if (vid) fetchBlockedDates(vid, true)
+                  }}
+                  offersError={offersError}
+                  onRetryOffers={() => offersReloadRef.current?.()}
+                  villaOffers={villaOffers}
                 />
               </div>
             </div>

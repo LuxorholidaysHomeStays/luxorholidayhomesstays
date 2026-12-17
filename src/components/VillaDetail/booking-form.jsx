@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react"
+import React, { useState, useEffect, useRef } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   Calendar,
@@ -7,13 +7,14 @@ import {
   ArrowRight,
   Phone,
   Shield,
-  CreditCard,
   Info,
 } from "lucide-react"
 import UnifiedCalendar from "./unified-calender.jsx"
 import { toast } from "../../utils/toast"
 import { api } from "../../utils/apiClient"
-import { daysBetween, eachDay, isWeekendDay } from "../../utils/date"
+import { daysBetween, eachDay, isWeekendDay, parseDay } from "../../utils/date"
+import { fetchVillaOffers, lowestOfferAmountForDate } from "../../utils/offersApi"
+import { useServerRecovery } from "../../context/ServerStatusContext"
 
 export default function BookingForm({
   villa,
@@ -25,8 +26,13 @@ export default function BookingForm({
   infants = 0,
   onGuestChange,
   blockedDates = [],
+  blockedDatesError = false,
+  onRetryBlockedDates,
+  offersError = false,
+  onRetryOffers,
   isSignedIn = false,
   userData = null,
+  villaOffers: villaOffersProp,
   onCalendarVisibilityChange,
 }) {
   const navigate = useNavigate()
@@ -41,6 +47,64 @@ export default function BookingForm({
   const weekdayPrice = isOpal ? 40000 : (Number(villa?.weekdayPrice) || Number(villa?.price) || 0)
   const weekendPrice = isOpal ? 65000 : (Number(villa?.weekendPrice) || weekdayPrice)
 
+  // Header offer display: the entered offer amount IS the final nightly
+  // price (shown directly, struck-through original beside it) — never a
+  // subtraction. Promo packages and the Horizon add-on are exempt on the
+  // backend, so the header only strikes for the standard package.
+  // The parent already loads this villa's offers; only fetch when rendered
+  // standalone without them, so opening a villa page does not hit the same
+  // offers endpoint from three components.
+  const hasOffersProp = Array.isArray(villaOffersProp)
+  const [fetchedOffers, setFetchedOffers] = useState([])
+  const offersReloadRef = useRef(null)
+  useEffect(() => {
+    if (hasOffersProp) return
+    let cancelled = false
+    if (!villa?.name) return
+    const loadOffers = () => {
+      fetchVillaOffers(villa.name).then((res) => {
+        if (!cancelled) setFetchedOffers(res.offers || [])
+      })
+    }
+    offersReloadRef.current = loadOffers
+    loadOffers()
+    return () => { cancelled = true; offersReloadRef.current = null }
+  }, [villa?.name, hasOffersProp])
+  useServerRecovery(() => { offersReloadRef.current?.() })
+  const villaOffers = hasOffersProp ? villaOffersProp : fetchedOffers
+  const isPromoSelected = ["midweek_couple_regular", "midweek_couple_horizon", "midweek_family"].includes(selectedPackage)
+  const headerOfferPrice = (() => {
+    if (isPromoSelected || includeHorizonSuite || !villa?.name) return 0
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+    const offer = lowestOfferAmountForDate(villaOffers, villa.name, today)
+    return offer > 0 && offer < weekdayPrice ? offer : 0
+  })()
+
+  // Opal's nightly rate depends on the day of the week (Mon-Thu ₹40,000,
+  // Fri/Sun ₹45,000, Sat ₹65,000) — a single "weekend" number mislabels
+  // Friday/Sunday and mis-prices a fallback total. Promo packages are flat.
+  const opalTiers = [
+    { label: "Mon–Thu", price: 40000 },
+    { label: "Fri & Sun", price: 45000 },
+    { label: "Sat", price: 65000 },
+  ]
+  const horizonSelected = includeHorizonSuite || selectedPackage === "villa_horizon_suite" || selectedPackage === "midweek_couple_horizon"
+  const horizonExtra = horizonSelected && selectedPackage !== "midweek_couple_horizon" ? 25000 : 0
+
+  const nightlyBase = (day) => {
+    if (!isOpal) return isWeekendDay(day) ? weekendPrice : weekdayPrice
+    if (selectedPackage === "midweek_couple_regular" || selectedPackage === "midweek_family") return 35000
+    if (selectedPackage === "midweek_couple_horizon") return 60000
+    const dow = day.getDay()
+    const tier = dow === 6 ? 65000 : dow === 5 || dow === 0 ? 45000 : 40000
+    return tier + horizonExtra
+  }
+
+  // "Starting from" for the current selection (Opal packages change the floor).
+  const headerFromPrice = isOpal
+    ? (isPromoSelected ? nightlyBase(new Date()) : Math.min(...opalTiers.map((t) => t.price)) + horizonExtra)
+    : weekdayPrice
+
   // Max guests depends on Opal package / suite
   let maxGuests = Number(villa?.guests) || 10
   if (isOpal) {
@@ -54,6 +118,21 @@ export default function BookingForm({
       maxGuests = 10
     }
   }
+
+  // Package switches can shrink capacity below the current guest counts
+  // (e.g. 4 adults carried into a 2-guest couple package). Clamp here so
+  // steppers/proceed never see impossible counts (children could go negative).
+  useEffect(() => {
+    if (adults + children > maxGuests) {
+      const excess = adults + children - maxGuests
+      const newChildren = Math.max(0, children - excess)
+      const remaining = adults + newChildren - maxGuests
+      const newAdults = Math.max(1, adults - Math.max(0, remaining))
+      onGuestChange?.(newAdults, newChildren, infants)
+    }
+    // maxGuests is the trigger; adults/children are read at switch time
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maxGuests])
 
   const totalNights = checkInDate && checkOutDate ? daysBetween(checkInDate, checkOutDate) : 0
 
@@ -110,7 +189,7 @@ export default function BookingForm({
     if (!checkInDate || !checkOutDate || totalNights <= 0) return weekdayPrice
     let total = 0
     eachDay(checkInDate, checkOutDate).forEach((day) => {
-      total += isWeekendDay(day) ? weekendPrice : weekdayPrice
+      total += nightlyBase(day)
     })
     return total
   })()
@@ -120,6 +199,11 @@ export default function BookingForm({
   const taxAmount = quote?.gstAmount ?? 0
   const grandTotal = quote?.total ?? baseAccommodationTotal
   const pricingPending = !quote
+  const [proceeding, setProceeding] = useState(false)
+
+  useEffect(() => {
+    setProceeding(false)
+  }, [checkInDate, checkOutDate, adults, children, infants, selectedPackage, includeHorizonSuite])
 
   const handleOpenCalendar = () => {
     setShowCalendarModal(true)
@@ -132,6 +216,9 @@ export default function BookingForm({
   }
 
   const handleProceedToBooking = () => {
+    if (proceeding) return
+    setProceeding(true)
+    setTimeout(() => setProceeding(false), 2000)
     if (!checkInDate || !checkOutDate) {
       toast.warning("Please select your check-in and check-out dates.")
       handleOpenCalendar()
@@ -170,6 +257,7 @@ export default function BookingForm({
     const bookingPayload = {
       villaId: villa?._id || villa?.id,
       villaName: villa?.name,
+      location: villa?.location || "",
       checkInDate,
       checkOutDate,
       checkIn: checkInDate,
@@ -202,6 +290,10 @@ export default function BookingForm({
     }
 
     localStorage.setItem("pendingBookingReview", JSON.stringify(bookingPayload))
+    // Fresh selection = fresh hold intent: clear any previous (possibly
+    // expired) hold timestamp for these villa+dates so BookingReview
+    // creates a new 5-minute server lock instead of inheriting expiry.
+    localStorage.removeItem(`bookingHoldExpiry:${bookingPayload.villaId}:${checkInDate}:${checkOutDate}`)
     localStorage.setItem("pendingBookingData", JSON.stringify(bookingPayload))
 
     const isAuth = isSignedIn || Boolean(userData) || Boolean(localStorage.getItem("authToken"))
@@ -222,6 +314,19 @@ export default function BookingForm({
     })
   }
 
+  const selectPackage = (pkg) => {
+    if (selectedPackage === pkg.id) return
+    setSelectedPackage(pkg.id)
+    setIncludeHorizonSuite(pkg.id === "villa_horizon_suite" || pkg.id === "midweek_couple_horizon")
+    // Reset dates so an invalid span (e.g. over a weekend) is not carried
+    // into the new package, then prompt for valid dates.
+    onDateChange?.("", "")
+    toast.info(`Switched to ${pkg.name}. Please select your stay dates.`)
+    setTimeout(() => {
+      handleOpenCalendar()
+    }, 200)
+  }
+
   return (
     <div className="bg-white rounded-3xl border border-gray-200/80 shadow-xl overflow-hidden text-gray-900 transition-all">
       {/* Price Header */}
@@ -229,8 +334,16 @@ export default function BookingForm({
         <div className="flex items-baseline justify-between">
           <div>
             <span className="text-xs uppercase tracking-wider text-white/80 font-medium">Starting from</span>
-            <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-3xl font-extrabold tracking-tight">₹{weekdayPrice.toLocaleString()}</span>
+            <div className="flex items-baseline gap-1 mt-0.5 flex-wrap">
+              {headerOfferPrice > 0 ? (
+                <>
+                  <span className="text-xl font-bold tracking-tight line-through text-white/60 mr-1">₹{headerFromPrice.toLocaleString()}</span>
+                  <span className="text-3xl font-extrabold tracking-tight">₹{headerOfferPrice.toLocaleString()}</span>
+                  <span className="ml-1 align-middle text-[10px] font-bold bg-green-500 text-white px-1.5 py-0.5 rounded">Offer</span>
+                </>
+              ) : (
+                <span className="text-3xl font-extrabold tracking-tight">₹{headerFromPrice.toLocaleString()}</span>
+              )}
               <span className="text-sm font-medium text-white/90">/ night</span>
             </div>
           </div>
@@ -238,14 +351,59 @@ export default function BookingForm({
             Max {maxGuests} Guests
           </span>
         </div>
-        <div className="flex items-center gap-3 mt-3 pt-3 border-t border-white/20 text-xs text-white/90">
-          <span>Weekdays: ₹{weekdayPrice.toLocaleString()}</span>
-          <span>•</span>
-          <span>Weekends: ₹{weekendPrice.toLocaleString()}</span>
+        <div className="flex items-center gap-3 mt-3 pt-3 border-t border-white/20 text-xs text-white/90 flex-wrap">
+          {isOpal ? (
+            isPromoSelected ? (
+              <span>
+                {selectedPackage === "midweek_family" ? "Midweek Family Stay" : "Midweek Couple's Retreat"}: <span className="font-bold text-white">₹{headerFromPrice.toLocaleString()}</span> / night
+              </span>
+            ) : (
+              <>
+                {opalTiers.map((tier) => (
+                  <span key={tier.label}>
+                    {tier.label}:{" "}
+                    {headerOfferPrice > 0 && headerOfferPrice < tier.price ? (
+                      <>
+                        <span className="line-through text-white/60">₹{tier.price.toLocaleString()}</span>{" "}
+                        <span className="font-bold text-white">₹{headerOfferPrice.toLocaleString()}</span>
+                      </>
+                    ) : (
+                      `₹${tier.price.toLocaleString()}`
+                    )}
+                  </span>
+                ))}
+                {horizonExtra > 0 && (
+                  <span>Horizon Suite: +₹{horizonExtra.toLocaleString()} / night</span>
+                )}
+              </>
+            )
+          ) : headerOfferPrice > 0 ? (
+            <>
+              <span>Weekdays: <span className="line-through text-white/60">₹{weekdayPrice.toLocaleString()}</span> <span className="font-bold text-white">₹{headerOfferPrice.toLocaleString()}</span></span>
+              <span>•</span>
+              <span>Weekends: <span className="line-through text-white/60">₹{weekendPrice.toLocaleString()}</span> <span className="font-bold text-white">₹{headerOfferPrice.toLocaleString()}</span></span>
+            </>
+          ) : (
+            <>
+              <span>Weekdays: ₹{weekdayPrice.toLocaleString()}</span>
+              <span>•</span>
+              <span>Weekends: ₹{weekendPrice.toLocaleString()}</span>
+            </>
+          )}
         </div>
       </div>
 
       <div className="p-6 space-y-6">
+        {/* Offers could not be loaded: prices shown are base rates, and the
+            guest can retry without reloading the page. */}
+        {offersError && !isPromoSelected && (
+          <p className="text-[11px] text-gray-500 -mb-2">
+            Offer prices couldn't be checked right now.{" "}
+            <button type="button" onClick={() => onRetryOffers?.()} className="underline font-semibold text-gray-700 hover:text-gray-900">
+              Retry
+            </button>
+          </p>
+        )}
         {/* Opal Villa Special Packages and Horizon Suite Selection */}
         {isOpal && (
           <div className="space-y-4 border border-[#D4AF37]/30 bg-[#ca8a04]/5 rounded-2xl p-4">
@@ -294,27 +452,7 @@ export default function BookingForm({
                 ].map((pkg) => (
                   <label
                     key={pkg.id}
-                    onClick={() => {
-                      if (selectedPackage !== pkg.id) {
-                        setSelectedPackage(pkg.id)
-                        if (pkg.id === "villa_horizon_suite" || pkg.id === "midweek_couple_horizon") {
-                          setIncludeHorizonSuite(true)
-                        } else {
-                          setIncludeHorizonSuite(false)
-                        }
-
-                        // When switching to a midweek package or between packages,
-                        // reset existing dates so an invalid span (e.g. over a weekend) is not carried over,
-                        // and immediately prompt the user to choose valid dates for the package.
-                        if (onDateChange) {
-                          onDateChange("", "")
-                        }
-                        toast.info(`Switched to ${pkg.name}. Please select your stay dates.`)
-                        setTimeout(() => {
-                          handleOpenCalendar()
-                        }, 200)
-                      }
-                    }}
+                    onClick={() => selectPackage(pkg)}
                     className={`block p-3 rounded-xl border text-left cursor-pointer transition-all ${
                       selectedPackage === pkg.id
                         ? "border-[#ca8a04] bg-white shadow-sm ring-1 ring-[#ca8a04]"
@@ -327,7 +465,7 @@ export default function BookingForm({
                           type="radio"
                           name="opalPackage"
                           checked={selectedPackage === pkg.id}
-                          onChange={() => {}}
+                          onChange={() => selectPackage(pkg)}
                           className="accent-[#ca8a04]"
                         />
                         <span className="text-xs font-bold text-gray-900">{pkg.name}</span>
@@ -382,10 +520,10 @@ export default function BookingForm({
                 </span>
                 <span className="text-sm font-bold text-gray-800">
                   {checkInDate && checkOutDate
-                    ? `${new Date(checkInDate).toLocaleDateString("en-US", {
+                    ? `${parseDay(checkInDate).toLocaleDateString("en-US", {
                         month: "short",
                         day: "numeric",
-                      })} — ${new Date(checkOutDate).toLocaleDateString("en-US", {
+                      })} — ${parseDay(checkOutDate).toLocaleDateString("en-US", {
                         month: "short",
                         day: "numeric",
                         year: "numeric",
@@ -400,6 +538,24 @@ export default function BookingForm({
           </button>
         </div>
 
+        {/* Availability warning: booked dates could not be loaded, so do not
+            pretend every date is free. Non-blocking, with an inline retry. */}
+        {blockedDatesError && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-medium flex items-start gap-2" role="alert">
+            <Info className="w-4 h-4 flex-shrink-0 text-amber-600 mt-0.5" />
+            <span className="flex-1">
+              Live availability couldn't be loaded, so some dates may already be taken.
+            </span>
+            <button
+              type="button"
+              onClick={() => onRetryBlockedDates?.()}
+              className="shrink-0 underline font-semibold text-amber-900 hover:text-amber-950"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Guests Stepper */}
         <div className="border border-gray-200/80 rounded-2xl p-4 bg-gray-50/50 space-y-4">
           <div className="flex items-center justify-between border-b border-gray-200/60 pb-3">
@@ -410,6 +566,7 @@ export default function BookingForm({
             <div className="flex items-center gap-3">
               <button
                 type="button"
+                aria-label="Decrease adults"
                 onClick={() => onGuestChange?.(Math.max(1, adults - 1), children, infants)}
                 disabled={adults <= 1}
                 className="w-8 h-8 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:border-[#D4AF37] hover:text-[#D4AF37] transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white"
@@ -419,6 +576,7 @@ export default function BookingForm({
               <span className="w-6 text-center font-bold text-gray-900">{adults}</span>
               <button
                 type="button"
+                aria-label="Increase adults"
                 onClick={() => onGuestChange?.(Math.min(maxGuests, adults + 1), children, infants)}
                 disabled={adults + children >= maxGuests}
                 className="w-8 h-8 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:border-[#D4AF37] hover:text-[#D4AF37] transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white"
@@ -436,6 +594,7 @@ export default function BookingForm({
             <div className="flex items-center gap-3">
               <button
                 type="button"
+                aria-label="Decrease children"
                 onClick={() => onGuestChange?.(adults, Math.max(0, children - 1), infants)}
                 disabled={children <= 0}
                 className="w-8 h-8 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:border-[#D4AF37] hover:text-[#D4AF37] transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white"
@@ -445,7 +604,8 @@ export default function BookingForm({
               <span className="w-6 text-center font-bold text-gray-900">{children}</span>
               <button
                 type="button"
-                onClick={() => onGuestChange?.(adults, Math.min(maxGuests - adults, children + 1), infants)}
+                aria-label="Increase children"
+                onClick={() => onGuestChange?.(adults, Math.max(0, Math.min(maxGuests - adults, children + 1)), infants)}
                 disabled={adults + children >= maxGuests}
                 className="w-8 h-8 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:border-[#D4AF37] hover:text-[#D4AF37] transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white"
               >
@@ -462,6 +622,7 @@ export default function BookingForm({
             <div className="flex items-center gap-3">
               <button
                 type="button"
+                aria-label="Decrease infants"
                 onClick={() => onGuestChange?.(adults, children, Math.max(0, infants - 1))}
                 disabled={infants <= 0}
                 className="w-8 h-8 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:border-[#D4AF37] hover:text-[#D4AF37] transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white"
@@ -471,8 +632,10 @@ export default function BookingForm({
               <span className="w-6 text-center font-bold text-gray-900">{infants}</span>
               <button
                 type="button"
+                aria-label="Increase infants"
                 onClick={() => onGuestChange?.(adults, children, Math.min(5, infants + 1))}
-                className="w-8 h-8 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:border-[#D4AF37] hover:text-[#D4AF37] transition-all bg-white"
+                disabled={infants >= 5}
+                className="w-8 h-8 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:border-[#D4AF37] hover:text-[#D4AF37] transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -493,6 +656,12 @@ export default function BookingForm({
               </div>
             )}
 
+            {quote && quote.isAvailable === false && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-600 font-medium">
+                These dates are no longer available for this villa. Please select different dates.
+              </div>
+            )}
+
             {quote?.requiresApproval && (
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-medium flex items-center gap-2">
                 <Info className="w-4 h-4 flex-shrink-0 text-amber-600" />
@@ -507,12 +676,25 @@ export default function BookingForm({
               </div>
             )}
 
+{quote ? (
+              <>
             <div className="flex justify-between text-gray-600">
               <span>Accommodation ({totalNights} Night{totalNights > 1 ? "s" : ""})</span>
-              <span className="font-semibold text-gray-900">
-                ₹{((quote?.base || baseAccommodationTotal) + (quote?.discountAmount || 0)).toLocaleString()}
-              </span>
+              {quote?.offerDiscountAmount > 0 ? (
+                <span className="text-right">
+                  <span className="line-through text-gray-400 mr-2">₹{((quote?.base || baseAccommodationTotal) + (quote?.discountAmount || 0) + quote.offerDiscountAmount).toLocaleString()}</span>
+                  <span className="font-semibold text-green-600">₹{((quote?.base || baseAccommodationTotal) + (quote?.discountAmount || 0)).toLocaleString()}</span>
+                </span>
+              ) : (
+                <span className="font-semibold text-gray-900">
+                  ₹{((quote?.base || baseAccommodationTotal) + (quote?.discountAmount || 0)).toLocaleString()}
+                </span>
+              )}
             </div>
+
+            {quote?.offerDiscountAmount > 0 && (
+              <p className="text-green-600 text-xs font-medium -mt-1">Offer price applied — you pay the green price per night.</p>
+            )}
 
             {quote?.discountAmount > 0 && (
               <div className="flex justify-between text-green-600 font-medium">
@@ -533,25 +715,38 @@ export default function BookingForm({
               <span>Total Payable</span>
               <span className="text-[#ca8a04]">₹{grandTotal.toLocaleString()}</span>
             </div>
+              </>
+            ) : (
+              !quoteError && <p className="text-xs text-gray-500">Calculating exact price…</p>
+            )}
           </div>
         )}
 
         {/* Proceed Button */}
         <button
           type="button"
-          onClick={handleProceedToBooking}
-          className="w-full bg-gradient-to-r from-[#D4AF37] via-[#ca8a04] to-[#BFA181] hover:brightness-105 text-white py-4 px-6 rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#D4AF37]/25 transition-all transform hover:scale-[1.01] active:scale-[0.98]"
+          disabled={pricingPending || proceeding || quote?.isAvailable === false}
+          onClick={() => {
+            if (proceeding) return
+            setProceeding(true)
+            handleProceedToBooking()
+          }}
+          className="w-full bg-gradient-to-r from-[#D4AF37] via-[#ca8a04] to-[#BFA181] hover:brightness-105 text-white py-2.5 px-4 text-sm sm:py-4 sm:px-6 sm:text-base rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#D4AF37]/25 transition-all transform hover:scale-[1.01] active:scale-[0.98]"
         >
-          <span>Proceed to Booking</span>
-          <ArrowRight className="w-5 h-5" />
+          <span>{quoteError ? "Pricing unavailable" : pricingPending ? (checkInDate && checkOutDate ? "Loading price…" : "Select Dates to See Price") : quote?.isAvailable === false ? "Dates Unavailable" : "Proceed to Booking"}</span>
+          <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
 
         {/* Concierge Support */}
         <button
           type="button"
-          onClick={() => {
-            navigator.clipboard.writeText("+91 8015924647")
-            toast.info("Concierge hotline: +91 8015924647 (Copied to clipboard)")
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText("+91 8015924647")
+              toast.info("Concierge hotline: +91 8015924647 (Copied to clipboard)")
+            } catch {
+              toast.info("Call our concierge: +91 8015924647")
+            }
           }}
           className="w-full flex items-center justify-center gap-2 py-2 text-xs font-semibold text-[#ca8a04] hover:text-[#996515] bg-[#ca8a04]/5 hover:bg-[#ca8a04]/10 rounded-xl transition-colors"
         >
@@ -571,6 +766,7 @@ export default function BookingForm({
         }}
         villa={villa}
         blockedDates={blockedDates}
+        villaOffers={hasOffersProp ? villaOffersProp : undefined}
         isModal={true}
         selectedPackage={isOpal ? selectedPackage : "standard_full"}
       />

@@ -29,12 +29,38 @@ export function getRetryAfterSeconds(response, data = {}) {
   return Number.isNaN(retryAt) ? 0 : Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))
 }
 
+export function formatRetryAfter(seconds) {
+  const s = Math.max(1, Math.ceil(Number(seconds) || 0))
+  if (s < 60) return `${s} second${s === 1 ? '' : 's'}`
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  return rem ? `${m} minute${m === 1 ? '' : 's'} ${rem} second${rem === 1 ? '' : 's'}` : `${m} minute${m === 1 ? '' : 's'}`
+}
+
+// Maps raw thrown errors to a message a normal user can act on. Network
+// failures surface in browsers as TypeError("Failed to fetch"), which must
+// never reach the UI verbatim.
+export function friendlyErrorMessage(error, fallback = 'Something went wrong. Please try again.') {
+  if (!error) return fallback
+  // Errors thrown by api() already carry a server-curated message + HTTP
+  // status; never rewrite "Failed to fetch users" (a 500 text) as if the
+  // network were down.
+  if (error instanceof ApiError && error.status) return error.message || fallback
+  if (error instanceof TypeError) return 'Cannot reach the server. Please check your connection and try again.'
+  const msg = typeof error === 'string' ? error : error.message
+  // Exact browser network failure texts only — anchoring avoids matching
+  // server messages like "Upload failed" or "Failed to fetch villas".
+  if (msg && /^(failed to fetch|load failed|failed to load resource: net::err_[a-z_]+\.?|networkerror( when attempting to fetch resource)?\.?|network request failed)$/i.test(msg.trim())) {
+    return 'Cannot reach the server. Please check your connection and try again.'
+  }
+  return msg || fallback
+}
+
 export function getRateLimitMessage(response, data = {}, fallback = 'Too many attempts. Please try again later.') {
   if (response?.status !== 429) return data?.error || data?.message || fallback
   const seconds = getRetryAfterSeconds(response, data)
   if (!seconds) return 'Too many attempts. Please try again later.'
-  const minutes = Math.ceil(seconds / 60)
-  return `Too many attempts. Please try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`
+  return `Too many attempts. Please try again in ${formatRetryAfter(seconds)}.`
 }
 
 // The Go backend serialises primary keys as `id`; large parts of this codebase
@@ -143,4 +169,90 @@ export async function api(path, options = {}) {
   }
 
   return data
+}
+
+// True only when the backend is reachable AND its database is connected.
+// `GET /` always returns 200 and `/api/health` returns 200 with
+// database:"disconnected" — probing only for HTTP 200 made the app clear the
+// outage banner while every API call still failed with 503, so pages stayed
+// broken even though the "server" looked up. Both callers (global status
+// poller + AuthGuard) use this single truthful check.
+export async function checkApiHealth({ timeoutMs = 5000 } = {}) {
+  if (API_BASE_URL_MISSING) return false
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const doFetch = (typeof window !== 'undefined' && window.__luxorRawFetch) || fetch
+    const res = await doFetch(`${API_BASE_URL}/api/health`, {
+      method: 'GET',
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+    if (!res || !res.ok) return false
+    const data = await res.json().catch(() => null)
+    return Boolean(data && data.status === 'ok' && data.database === 'connected')
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Shared, deduped public villas fetch for home sections (FeaturedDestination,
+// VillaSwiper, Footer each fired their own identical request). Deduped while
+// in flight and reused for 30s; cleared on failure so a retry can run, and
+// force=true (server-recovery refetches) bypasses the TTL entirely.
+let villasCache = null; // { at: number, promise: Promise }
+const VILLAS_CACHE_TTL_MS = 30000;
+export function invalidateVillasCache() {
+  villasCache = null;
+}
+
+export function fetchVillasCached(force = false) {
+  if (force || !villasCache || Date.now() - villasCache.at > VILLAS_CACHE_TTL_MS) {
+    const promise = fetch(`${API_BASE_URL}/api/villas`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Failed to load villas (${r.status})`);
+        return r.json();
+      })
+      .catch((e) => {
+        if (villasCache && villasCache.promise === promise) villasCache = null;
+        throw e;
+      });
+    villasCache = { at: Date.now(), promise };
+  }
+  return villasCache.promise;
+}
+
+// Fetch every page of a paginated admin list endpoint (page/pageSize +
+// pagination{hasMore,total}). Use where the UI genuinely needs the complete
+// dataset (dashboard aggregates, client-side search over all rows); for
+// paged tables prefer server pagination with PaginationControls instead.
+// Capped at 50 pages (5000 rows at pageSize=100) as a safety valve.
+export async function fetchAllPages(endpoint, key, token, pageSize = 100) {
+  const all = []
+  let page = 1
+  let hasMore = true
+  while (hasMore && page <= 50) {
+    const sep = endpoint.includes('?') ? '&' : '?'
+    const res = await fetch(`${API_BASE_URL}${endpoint}${sep}page=${page}&pageSize=${pageSize}`, {
+      headers: {
+        Authorization: `Bearer ${token || getToken()}`,
+        'Content-Type': 'application/json',
+      },
+    })
+    const data = normalise(await parseBody(res)) || {}
+    if (res.status === 401 && unauthorizedHandler) unauthorizedHandler()
+    if (!res.ok) {
+      throw new ApiError(getRateLimitMessage(res, data, `Request failed (${res.status})`), {
+        status: res.status,
+        data,
+      })
+    }
+    const rows = Array.isArray(data) ? data : (data[key] || data.data || data.villas || [])
+    all.push(...rows)
+    hasMore = data.pagination ? Boolean(data.pagination.hasMore) : false
+    page += 1
+  }
+  return all
 }

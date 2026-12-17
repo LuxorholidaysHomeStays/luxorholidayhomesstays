@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { useServerRecovery } from "../context/ServerStatusContext";
+import { checkApiHealth } from "../utils/apiClient";
 
 /**
  * AuthGuard component to protect routes requiring authentication
@@ -8,48 +10,74 @@ import { useAuth } from "../context/AuthContext";
  * @param {boolean} redirectOnAuthenticated - If true, redirects authenticated users away from this route
  * @param {string} redirectPath - Path to redirect to if redirectOnAuthenticated is true (default: "/")
  */
-const AuthGuard = ({ children, redirectOnAuthenticated = true, redirectPath = "/" }) => {
-  const { isAuthenticated, loading, refreshAuthStatus, userData } = useAuth();
+const AuthGuard = ({ children }) => {
+  const { isAuthenticated, loading, refreshAuthStatus, loggingOutRef } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [isChecking, setIsChecking] = useState(true);
+  const [unreachable, setUnreachable] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
   
   useEffect(() => {
+    // Cancellation: this effect awaits network calls, and its redirect used
+    // to fire after the user had already navigated away (e.g. logout ->
+    // /home), yanking them to /sign-in from the new page. Cleanup cancels
+    // the in-flight check whenever deps change or the guard unmounts.
+    let cancelled = false;
     const checkAuth = async () => {
       if (!loading) {
+        if (loggingOutRef.current) { setIsChecking(false); return; }
         // Check if user is not authenticated
         if (!isAuthenticated) {
           // Try refreshing auth status first
           const isValid = await refreshAuthStatus();
-          
+          if (cancelled || loggingOutRef.current) return;
+
           if (!isValid) {
+            // Server unreachable (network failure) must not bounce a signed-in
+            // user to the sign-in page — show a retry panel instead. A real
+            // 401/403 still redirects below.
+            if (localStorage.getItem("authToken")) {
+              // Reachable only when the DB is connected too — /api/health
+              // returns 200 with database:"disconnected", which previously
+              // made this redirect to /sign-in while the app was down.
+              const reachable = await checkApiHealth();
+              if (cancelled || loggingOutRef.current) return;
+              if (!reachable) {
+                setUnreachable(true);
+                setIsChecking(false);
+                return;
+              }
+            }
+            if (cancelled || loggingOutRef.current) return;
             // Save current location for redirect after login
-            localStorage.setItem("authRedirectUrl", location.pathname);
+            const returnTo = location.pathname + location.search;
+            localStorage.setItem("authRedirectUrl", returnTo);
             // Redirect to login
             navigate("/sign-in", { 
-              state: { from: location.pathname },
+              state: { from: returnTo },
               replace: true
             });
           }
         } 
-        // If redirectOnAuthenticated is false and we're on the complete-profile route,
-        // check if the user is already verified and should be redirected
-        else if (redirectOnAuthenticated === false && location.pathname === '/complete-profile') {
-          // The Go profile response exposes `isVerified`; `isEmailVerified` was a
-          // Clerk-era name that nothing ever set, so this redirect never fired.
-          const syntheticPhoneEmail = userData?.email?.endsWith('@phone.luxor.com');
-          if (userData?.email && !syntheticPhoneEmail && userData.isVerified) {
-            navigate(redirectPath, { replace: true });
-          }
-        }
         // If redirectOnAuthenticated is true, behave normally (keep protected route)
-        setIsChecking(false);
+        if (!cancelled) setIsChecking(false);
       }
     };
     
     checkAuth();
-  }, [loading, isAuthenticated, navigate, location, redirectOnAuthenticated, redirectPath, refreshAuthStatus, userData]);
+    return () => { cancelled = true; };
+  }, [loading, isAuthenticated, navigate, location, refreshAuthStatus, retryNonce]);
   
+  // Re-run the auth check automatically when the server comes back instead
+  // of leaving the "We can't reach the server" panel up until a manual tap.
+  useServerRecovery(() => {
+    if (!unreachable) return;
+    setUnreachable(false);
+    setIsChecking(true);
+    setRetryNonce((n) => n + 1);
+  });
+
   if (loading || isChecking) {
     // Show a loading state while checking authentication
     return (
@@ -59,6 +87,26 @@ const AuthGuard = ({ children, redirectOnAuthenticated = true, redirectPath = "/
     );
   }
   
+  if (unreachable) {
+    return (
+      <div className="flex items-center justify-center min-h-screen px-4">
+        <div className="text-center max-w-md bg-white border border-amber-200 rounded-2xl p-8 shadow-sm">
+          <h2 className="text-xl font-bold text-gray-900 mb-2">We can&apos;t reach the server</h2>
+          <p className="text-sm text-gray-600 mb-5">
+            Your session is safe. This usually means a brief connection issue — please wait a moment and try again.
+          </p>
+          <button
+            type="button"
+            onClick={() => { setUnreachable(false); setIsChecking(true); setRetryNonce((n) => n + 1); }}
+            className="px-5 py-2.5 bg-[#D4AF37] hover:bg-[#c5a028] text-white rounded-xl font-semibold text-sm transition-colors"
+          >
+            Try Again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return <>{children}</>;
 };
 

@@ -96,16 +96,9 @@ export const languages = {
 export const LanguageContext = createContext();
 
 export const LanguageProvider = ({ children }) => {
-  // Get saved language from localStorage or default to English
-  const [currentLanguage, setCurrentLanguage] = useState(() => {
-    const savedLanguage = localStorage.getItem('preferredLanguage');
-    return savedLanguage && languages[savedLanguage] ? savedLanguage : 'en';
-  });
-
-  // Update localStorage when language changes
-  useEffect(() => {
-    localStorage.setItem('preferredLanguage', currentLanguage);
-  }, [currentLanguage]);
+  // The site is English-only. A previously saved language is ignored so a
+  // stale localStorage value can't flip the UI back to another language.
+  const currentLanguage = 'en';
 
   // Get text for the current language
   const t = (key) => {
@@ -113,12 +106,9 @@ export const LanguageProvider = ({ children }) => {
     return lang?.translations[key] || languages.en.translations[key] || key;
   };
 
-  // Change the language
-  const changeLanguage = (langCode) => {
-    if (languages[langCode]) {
-      setCurrentLanguage(langCode);
-    }
-  };
+  // Kept as a no-op for compatibility with older callers. There is no UI to
+  // change language any more.
+  const changeLanguage = () => {};
 
   return (
     <LanguageContext.Provider value={{ 

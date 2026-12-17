@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FaMapMarkerAlt, FaTimes, FaBuilding, FaInfoCircle, FaStar } from 'react-icons/fa';
 import { MdLocationOn, MdLocationCity, MdBeachAccess, MdLocalActivity } from 'react-icons/md';
+import { fetchVillasCached } from '../utils/apiClient';
+import { withCoverFirst, storageThumbUrl } from '../utils/villaImageUtils';
 
 // Add style to hide scrollbar across browsers
 const hideScrollbarStyles = {
@@ -35,6 +37,13 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   // Effect to handle body scroll lock and positioning
   useEffect(() => {
     if (isOpen) {
@@ -51,7 +60,7 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
       document.body.classList.add('premium-modal-open');
       
       // For mobile specific handling
-      if (isMobile) {
+      if (window.innerWidth < 768) {
         document.body.classList.add('premium-modal-open-mobile');
       }
       
@@ -86,12 +95,13 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
       document.body.style.top = '';
       document.body.style.width = '';
     };
-  }, [isOpen, isMobile]);
+  }, [isOpen]);
 
-  // Location data
-  const locationData = {
+  // Location tabs are derived from live villa data: counts are real and
+  // cities with no villas are never offered. Known-city marketing copy is
+  // kept; unknown cities get a generic blurb and no fabricated attractions.
+  const KNOWN_CITY_COPY = {
     Chennai: {
-      mainImage: "/eastcoastvilla/EC1.jpg", // Main featured image for Chennai
       description: "Experience the perfect blend of traditional charm and modern luxury in Chennai. Our premium villas in this vibrant coastal city offer stunning sea views, private pools, and easy access to both cultural landmarks and pristine beaches.",
       attractions: [
         "Marina Beach - The second-longest urban beach in the world",
@@ -99,11 +109,9 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
         "DakshinaChitra Museum - Cultural heritage center",
         "ECR (East Coast Road) - Scenic coastal drive"
       ],
-      villaCount: 5,
       villaTypes: "Beachfront, Garden View, City View"
     },
     Pondicherry: {
-      mainImage: "/AmrithPalace/AP1.jpg", // Main featured image for Pondicherry
       description: "Discover the French colonial charm of Pondicherry through our exquisite villas. Located in serene neighborhoods, our properties combine French architectural elegance with Indian warmth, creating unique spaces perfect for a tranquil getaway.",
       attractions: [
         "Promenade Beach - Scenic 1.5km stretch along Bay of Bengal",
@@ -111,17 +119,60 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
         "French Quarter - Colonial buildings and charming streets",
         "Paradise Beach - Pristine secluded beach"
       ],
-      villaCount: 3,
       villaTypes: "Heritage Design, Waterfront, Colonial Style"
     }
   };
 
+  const [cityData, setCityData] = useState(null); // { [city]: {count, mainImage, description, attractions, villaTypes} }
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    fetchVillasCached(true)
+      .then((data) => {
+        if (cancelled) return;
+        const list = Array.isArray(data) ? data : (data.villas || data.data || []);
+        const grouped = {};
+        for (const v of list) {
+          const city = (v.location || "").split(",").pop().trim();
+          if (!city) continue;
+          if (!grouped[city]) {
+            const known = KNOWN_CITY_COPY[city] || {};
+            grouped[city] = {
+              count: 0,
+              mainImage: null,
+              description: known.description || `Experience our handpicked villas in ${city}, with premium amenities and private spaces crafted for your getaway.`,
+              attractions: known.attractions || [],
+              villaTypes: known.villaTypes || "",
+            };
+          }
+          grouped[city].count += 1;
+          if (!grouped[city].mainImage) {
+            const imgs = withCoverFirst(Array.isArray(v.images) ? v.images : [], v.mainImage);
+            grouped[city].mainImage = imgs[0] ? storageThumbUrl(imgs[0]) : null;
+          }
+        }
+        setCityData(grouped);
+        const cities = Object.keys(grouped);
+        if (cities.length && !cities.includes(activeLocation)) setActiveLocation(cities[0]);
+      })
+      .catch(() => { if (!cancelled) setCityData({}); });
+    return () => { cancelled = true; };
+    // activeLocation is intentionally read once per open (see effect body)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const active = cityData?.[activeLocation] || null;
 
   return (
     <AnimatePresence>
       {isOpen && (
         <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Premium Locations"
           className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overflow-x-hidden bg-black/70 backdrop-blur-sm"
           style={{ 
             paddingTop: 0,
@@ -159,7 +210,7 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
 
               {/* Location selector */}
               <div className="flex p-4 gap-3 border-b border-[#D4AF37]/20">
-                {Object.keys(locationData).map(location => (
+                {Object.keys(cityData || {}).map(location => (
                   <button
                     key={location}
                     onClick={() => setActiveLocation(location)}
@@ -180,7 +231,9 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
               {/* Location Image at the Top */}
               <div className="relative w-full h-48 sm:h-64 overflow-hidden">
                 <img 
-                  src={locationData[activeLocation].mainImage} 
+                  src={active?.mainImage || "/placeholder.svg"}
+                  loading="lazy"
+                  decoding="async" 
                   alt={`${activeLocation} Featured`} 
                   className="w-full h-full object-cover"
                 />
@@ -189,7 +242,7 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
                     <h2 className="text-2xl sm:text-3xl font-bold text-white drop-shadow-lg">
                       {activeLocation}
                       <span className="block text-sm font-normal text-[#D4AF37] mt-1">
-                        {locationData[activeLocation].villaCount} Luxury Villas Available
+                        {active?.count ?? 0} Luxury Villa{(active?.count ?? 0) === 1 ? "" : "s"} Available
                       </span>
                     </h2>
                   </div>
@@ -205,6 +258,13 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
                 }}
               >
                 <div className="space-y-6">
+                  {cityData === null && (
+                    <p className="text-gray-400 text-sm">Loading locations…</p>
+                  )}
+                  {cityData && Object.keys(cityData).length === 0 && (
+                    <p className="text-gray-400 text-sm">Locations are unavailable right now. Please try again in a moment.</p>
+                  )}
+
                   {/* Location description */}
                   <div className="bg-black/30 rounded-xl p-4 border border-[#D4AF37]/20">
                     <div className="flex items-start gap-3">
@@ -214,13 +274,13 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
                       <div>
                         <h3 className="text-lg font-semibold text-white mb-2">About {activeLocation}</h3>
                         <p className="text-gray-300">
-                          {locationData[activeLocation].description}
+                          {active?.description || ""}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  {/* Location attractions */}
+{active?.attractions?.length > 0 && (
                   <div className="bg-black/30 rounded-xl p-4 border border-[#D4AF37]/20">
                     <div className="flex items-start gap-3">
                       <div className="bg-[#D4AF37]/20 p-2 rounded-full shrink-0">
@@ -229,7 +289,7 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
                       <div>
                         <h3 className="text-lg font-semibold text-white mb-2">Top Attractions</h3>
                         <ul className="space-y-2">
-                          {locationData[activeLocation].attractions.map((attraction, index) => (
+                          {(active?.attractions || []).map((attraction, index) => (
                             <li key={index} className="flex items-start gap-2">
                               <span className="text-[#D4AF37] mt-1">•</span>
                               <span className="text-gray-300">{attraction}</span>
@@ -239,8 +299,9 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
                       </div>
                     </div>
                   </div>
-                  
-                  {/* Available Villa Types */}
+                  )}
+
+{active?.villaTypes && (
                   <div className="bg-black/30 rounded-xl p-4 border border-[#D4AF37]/20">
                     <div className="flex items-start gap-3">
                       <div className="bg-[#D4AF37]/20 p-2 rounded-full shrink-0">
@@ -249,15 +310,17 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
                       <div>
                         <h3 className="text-lg font-semibold text-white mb-2">Villa Types</h3>
                         <p className="text-gray-300">
-                          {locationData[activeLocation].villaTypes}
+                          {active?.villaTypes || ""}
                         </p>
                       </div>
                     </div>
                   </div>
-                  
+                  )}
+
                   {/* Browse Villas Button */}
                   <motion.button
-                    className="w-full py-4 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] text-black font-bold rounded-lg shadow-xl flex items-center justify-center space-x-2"
+                    disabled={!active}
+                    className="w-full py-4 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] text-black font-bold rounded-lg shadow-xl flex items-center justify-center space-x-2 disabled:opacity-40 disabled:pointer-events-none"
                     whileHover={{ scale: 1.02, boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 0 15px -5px rgba(212, 175, 55, 0.6)" }}
                     whileTap={{ scale: 0.98 }}
                     onClick={() => {
@@ -265,10 +328,10 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
                       onClose();
                       if (navigate) {
                         // Use React Router navigation if available
-                        navigate(`/search-results?location=${activeLocation}`);
+                        navigate(`/search-results?location=${encodeURIComponent(activeLocation)}`);
                       } else {
                         // Fallback to window.location
-                        window.location.href = `/search-results?location=${activeLocation}`;
+                        window.location.href = `/search-results?location=${encodeURIComponent(activeLocation)}`;
                       }
                     }}
                   >

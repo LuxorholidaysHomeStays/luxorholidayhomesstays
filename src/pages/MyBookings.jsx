@@ -1,33 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { useServerStatus } from '../context/ServerStatusContext';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API_BASE_URL } from '../config/api';
 import { useAuth } from '../context/AuthContext';
 import { Calendar, MapPin, Users, CheckCircle, Clock, AlertCircle, CreditCard, Home } from 'lucide-react';
 import PaginationControls from '../components/PaginationControls';
-
-// Helper function to format time from 24-hour to 12-hour format
-const formatTimeFor12Hour = (time24) => {
-  if (!time24) return null; // Return null if no time
-  
-  try {
-    const [hours, minutes] = time24.split(':');
-    const hour = parseInt(hours);
-    const minute = minutes || '00';
-    
-    if (hour === 0) {
-      return `12:${minute} AM`;
-    } else if (hour < 12) {
-      return `${hour}:${minute} AM`;
-    } else if (hour === 12) {
-      return `12:${minute} PM`;
-    } else {
-      return `${hour - 12}:${minute} PM`;
-    }
-  } catch (error) {
-    console.error('Error formatting time:', error);
-    return null;
-  }
-};
+import { useVillaCoverMap, coverForName, storageThumbUrl } from '../utils/villaImageUtils';
+import { formatTime12h as formatTimeFor12Hour } from '../utils/time';
+import { friendlyErrorMessage } from '../utils/apiClient';
 
 // Import villa images from src/assets for Vite asset hashing
 import AP1 from "../assets/villas/AmrithPalace/AP8.jpg"
@@ -61,7 +41,7 @@ const villaImageMap = {
 
 // Helper function to find the appropriate villa image
 const getVillaImage = (villaName) => {
-  if (!villaName) return villaImageMap.default;
+  if (!villaName) return "/placeholder.svg";
   
   // Direct match
   if (villaImageMap[villaName]) {
@@ -94,111 +74,184 @@ const getVillaImage = (villaName) => {
     return villaImageMap["Lavish Villa I"];
   }
   
-  return villaImageMap.default;
+  return "/placeholder.svg";
 };
 
 const MyBookings = () => {
   const [bookings, setBookings] = useState([]);
-  const [filteredBookings, setFilteredBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeFilter, setActiveFilter] = useState('all'); // New state for active filter
-  const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 10, total: 0, hasMore: false });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const VALID_FILTERS = ['all', 'confirmed', 'pending', 'cancelled', 'completed', 'expired'];
+  const [activeFilter, setActiveFilter] = useState(
+    VALID_FILTERS.includes(searchParams.get('status')) ? searchParams.get('status') : 'all'
+  );
+  const [page, setPage] = useState(Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1));
+  const PAGE_SIZE = 5;
+  const [pagination, setPagination] = useState({ page: 1, pageSize: PAGE_SIZE, total: 0, hasMore: false });
   const navigate = useNavigate();
-  const { userData, authToken } = useAuth();
+  const { authToken, logout, loggingOutRef } = useAuth();
+  const coverMap = useVillaCoverMap();
+  const coverSrc = (name, useThumb = false) => {
+    const c = coverForName(coverMap, name);
+    if (!c) return getVillaImage(name);
+    return useThumb ? storageThumbUrl(c) : c;
+  };
 
   useEffect(() => {
-    // Check for authentication
-    if (!authToken) {
-      console.log("No auth token found, redirecting to sign-in");
-      navigate('/sign-in');
+    // Check for authentication. An intentional logout must not bounce to
+    // /sign-in here: Navbar's logout flow navigates to /home right after,
+    // and this passive effect would otherwise push /sign-in last.
+    if (!authToken && !loggingOutRef.current) {
+      navigate('/sign-in', { state: { from: '/my-bookings' }, replace: true });
       return;
     }
-    fetchBookings();
-  }, [authToken, navigate, page]);
-  
-  // Apply filter whenever bookings or activeFilter changes
-  useEffect(() => {
-    if (bookings.length > 0) {
-      filterBookings(activeFilter);
-    }
-  }, [bookings, activeFilter]);
+    if (authToken) fetchBookings();
+  }, [authToken, navigate, page, activeFilter]);
 
-  // Update your fetchBookings function:
+  // URL mirrors tab + page so refresh/back/forward restore the same view.
+  useEffect(() => {
+    const params = {};
+    if (activeFilter !== 'all') params.status = activeFilter;
+    if (page > 1) params.page = String(page);
+    if (searchParams.toString() !== new URLSearchParams(params).toString()) {
+      setSearchParams(params); // push: Back/Forward walk tabs and pages
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFilter, page]);
+
+  useEffect(() => {
+    const urlStatus = searchParams.get('status');
+    const urlFilter = VALID_FILTERS.includes(urlStatus) ? urlStatus : 'all';
+    const urlPage = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
+    if (urlFilter !== activeFilter) setActiveFilter(urlFilter);
+    if (urlPage !== page) setPage(urlPage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  // When the server comes back after an outage, automatically refetch if
+  // this page is sitting on the error panel — no manual Retry tap needed
+  // (the Retry button remains as a fallback).
+  const { isServerDown } = useServerStatus();
+  const wasServerDownRef = useRef(false);
+  useEffect(() => {
+    if (isServerDown) {
+      wasServerDownRef.current = true;
+      return;
+    }
+    if (wasServerDownRef.current) {
+      wasServerDownRef.current = false;
+      if (error) fetchBookings();
+    }
+    // fetchBookings reads the latest filter/page from state via closure at
+    // flip time; re-running only on the down->up transition is intended.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isServerDown]);
+
+  const bookingsRef = useRef([]);
+  const fetchSeqRef = useRef(0);
+
   const fetchBookings = async () => {
-    setLoading(true);
+    const seq = ++fetchSeqRef.current;
+    if (bookingsRef.current.length === 0) setLoading(true);
     setError(null);
-    
+
     try {
-      // Get fresh token from localStorage
       const token = localStorage.getItem('authToken');
-      
+
       if (!token) {
         throw new Error('No authentication token found. Please log in again.');
       }
-      
-      // Never log token material, even truncated: it is a bearer credential.
-      
-      const response = await fetch(`${API_BASE_URL}/api/bookings/my?page=${page}&pageSize=10`, {
+
+      const statusQuery = activeFilter && activeFilter !== 'all' ? `&status=${encodeURIComponent(activeFilter)}` : '';
+      const response = await fetch(`${API_BASE_URL}/api/bookings/my?page=${page}&pageSize=${PAGE_SIZE}${statusQuery}`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         }
       });
-      
-      console.log("API Response status:", response.status);
-      
+
+      if (seq !== fetchSeqRef.current) return; // stale response; a newer fetch owns the UI
+
       if (!response.ok) {
-        const errorData = await response.json();
-        console.log("Error response:", errorData);
-        
-        // Handle token expiration
         if (response.status === 401) {
-          // Clear invalid auth data
-          localStorage.removeItem('authToken');
-          localStorage.removeItem('userData');
-          
-          // Force re-login
-          throw new Error('Session expired. Please log in again.');
-        } else {
-          throw new Error(errorData.error || 'Failed to fetch bookings');
+          // Full logout (storage + AuthContext state). Clearing storage alone
+          // left the in-memory session "authenticated" and bounced back here.
+          await logout();
+          navigate('/sign-in', { state: { from: '/my-bookings' }, replace: true });
+          return;
         }
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Failed to fetch bookings');
       }
-      
+
       const data = await response.json();
-      console.log("Fetched bookings data:", data); // Debug log to see the actual structure
+      if (seq !== fetchSeqRef.current) return;
       const allBookings = data.bookings || [];
+      const meta = data.pagination || { page, pageSize: PAGE_SIZE, total: allBookings.length, hasMore: false };
+      // A direct link (or a shrinking list) can point past the last page. The
+      // server answers with an empty page but a real total, which used to show
+      // "No bookings found" beside "Page 99 of 2". Clamp and refetch instead.
+      const totalPages = Math.max(1, Math.ceil((Number(meta.total) || 0) / (Number(meta.pageSize) || PAGE_SIZE)));
+      if ((Number(meta.total) || 0) > 0 && page > totalPages) {
+        setPage(totalPages);
+        return;
+      }
+      if ((Number(meta.total) || 0) === 0 && page > 1) {
+        setPage(1);
+        return;
+      }
+      bookingsRef.current = allBookings;
       setBookings(allBookings);
-      setPagination(data.pagination || { page, pageSize: 10, total: allBookings.length, hasMore: false });
-      setFilteredBookings(allBookings); // Initially show all bookings
+      setPagination(meta);
     } catch (err) {
-      console.log("Error fetching bookings:", err);
-      setError(err.message);
+      if (seq !== fetchSeqRef.current) return;
+      setError(friendlyErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   };
-  
+
   // New function to filter bookings
   const filterBookings = (filterType) => {
     setActiveFilter(filterType);
-    
-    if (filterType === 'all') {
-      setFilteredBookings(bookings);
-      return;
-    }
-    
-    const filtered = bookings.filter(booking => booking.status === filterType);
-    setFilteredBookings(filtered);
+    // The backend filters by status, so every tab covers the full booking
+    // history. Reset to page 1 when the tab changes.
+    setPage(1);
   };
 
-  // Format date to readable format
+  // Stay dates are stored date-only at UTC midnight; render them in UTC so
+  // guests west of Greenwich don't see the previous day.
   const formatDate = (dateString) => {
     if (!dateString) return "Not specified";
-    const options = { year: 'numeric', month: 'long', day: 'numeric' };
-    return new Date(dateString).toLocaleDateString(undefined, options);
+    const d = new Date(dateString);
+    if (Number.isNaN(d.getTime())) return "Not specified";
+    const options = { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' };
+    return d.toLocaleDateString(undefined, options);
+  };
+
+  // Booking address lives inside userDetails (possibly as a JSON string).
+  // Returns a single display line, or '' when the booking has no address.
+  const resolveBookingAddress = (booking) => {
+    let details = booking?.userDetails;
+    if (typeof details === 'string') {
+      try { details = JSON.parse(details); } catch { details = null; }
+    }
+    let address = details?.address;
+    if (typeof address === 'string') {
+      try { address = JSON.parse(address); } catch { address = { street: address }; }
+    }
+    if (!address || typeof address !== 'object') return '';
+    return [address.street, address.city, address.state, address.country, address.zipCode].filter(Boolean).join(', ');
+  };
+
+  // Short, human-friendly booking reference. The full ID stays available in
+  // the tooltip so support can identify a booking without exposing a wall of
+  // UUID text on a card.
+  const getBookingRef = (booking) => {
+    const raw = String(booking?.id ?? booking?._id ?? '');
+    return raw.replace(/[^a-z0-9]/gi, '').slice(-8).toUpperCase() || '—';
   };
 
   // Get status badge color based on booking status
@@ -248,7 +301,7 @@ const MyBookings = () => {
   }
 
   // Enhanced error state with retry button
-  if (error) {
+  if (error && bookings.length === 0) {
     return (
       <div className="min-h-screen pt-28 px-4 md:px-16 lg:px-24 xl:px-32 bg-gray-50">
         <div className="bg-white border border-red-200 p-6 rounded-xl text-gray-800 shadow-lg">
@@ -287,6 +340,7 @@ const MyBookings = () => {
         {/* Filter buttons - NEW SECTION */}
         <div className="mb-6 bg-white p-3 rounded-lg shadow-sm flex flex-wrap gap-2 border border-gray-200">
           <button
+            type="button" aria-pressed={activeFilter === 'all'}
             onClick={() => filterBookings('all')}
             className={`px-4 py-2 rounded-md text-sm font-medium transition-colors duration-200 ${
               activeFilter === 'all' 
@@ -298,6 +352,7 @@ const MyBookings = () => {
           </button>
           
           <button
+            type="button" aria-pressed={activeFilter === 'confirmed'}
             onClick={() => filterBookings('confirmed')}
             className={`px-4 py-2 rounded-md text-sm font-medium transition-colors duration-200 flex items-center gap-1 ${
               activeFilter === 'confirmed' 
@@ -309,17 +364,31 @@ const MyBookings = () => {
           </button>
           
           <button
+            type="button" aria-pressed={activeFilter === 'pending'}
+            onClick={() => filterBookings('pending')}
+            className={`px-4 py-2 rounded-md text-sm font-medium transition-colors duration-200 flex items-center gap-1 ${
+              activeFilter === 'pending'
+                ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                : 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-gray-200'
+            }`}
+          >
+            <Clock className="w-4 h-4" /> Pending
+          </button>
+          
+          <button
+            type="button" aria-pressed={activeFilter === 'cancelled'}
             onClick={() => filterBookings('cancelled')}
             className={`px-4 py-2 rounded-md text-sm font-medium transition-colors duration-200 flex items-center gap-1 ${
-              activeFilter === 'cancelled' 
-                ? 'bg-red-100 text-red-800 border border-red-200' 
+              activeFilter === 'cancelled'
+                ? 'bg-red-100 text-red-800 border border-red-200'
                 : 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-gray-200'
             }`}
           >
             <AlertCircle className="w-4 h-4" /> Cancelled
           </button>
           
-          <button
+                    <button
+            type="button" aria-pressed={activeFilter === 'completed'}
             onClick={() => filterBookings('completed')}
             className={`px-4 py-2 rounded-md text-sm font-medium transition-colors duration-200 flex items-center gap-1 ${
               activeFilter === 'completed' 
@@ -331,6 +400,7 @@ const MyBookings = () => {
           </button>
           
           <button
+            type="button" aria-pressed={activeFilter === 'expired'}
             onClick={() => filterBookings('expired')}
             className={`px-4 py-2 rounded-md text-sm font-medium transition-colors duration-200 flex items-center gap-1 ${
               activeFilter === 'expired' 
@@ -342,48 +412,52 @@ const MyBookings = () => {
           </button>
         </div>
 
-        {/* Message when no bookings match the filter */}
-        {bookings.length > 0 && filteredBookings.length === 0 && (
-          <div className="bg-white border border-gray-200 p-8 rounded-xl shadow-lg text-center">
-            <div className="w-20 h-20 mx-auto bg-gray-100 rounded-full flex items-center justify-center mb-6">
-              <Calendar className="h-10 w-10 text-yellow-600" />
-            </div>
-            <h2 className="text-2xl font-medium mb-4 text-gray-800">No {activeFilter} bookings found</h2>
-            <p className="text-gray-600 mb-6">You don't have any bookings with {activeFilter} status.</p>
-            <button 
-              onClick={() => setActiveFilter('all')} 
-              className="bg-yellow-600 hover:bg-yellow-700 text-white px-6 py-2 rounded-lg transition duration-300"
-            >
-              Show All Bookings
-            </button>
+        {error && bookings.length > 0 && (
+          <div className="mb-6 bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-xl text-sm flex flex-wrap items-center justify-between gap-3" role="alert">
+            <span>{error}</span>
+            <button type="button" onClick={fetchBookings} className="font-semibold underline underline-offset-2 hover:text-amber-900">Retry</button>
           </div>
         )}
 
+        {/* Message when no bookings match the filter */}
         {bookings.length === 0 && !loading ? (
           <div className="bg-white border border-gray-200 p-8 rounded-xl shadow-lg text-center">
             <div className="w-20 h-20 mx-auto bg-gray-100 rounded-full flex items-center justify-center mb-6">
               <Calendar className="h-10 w-10 text-yellow-600" />
             </div>
-            <h2 className="text-2xl font-medium mb-4 text-gray-800">No bookings found</h2>
-            <p className="text-gray-600 mb-6">You haven't made any bookings yet.</p>
-            <button 
-              onClick={() => navigate('/')} 
+            <h2 className="text-2xl font-medium mb-4 text-gray-800">
+              {activeFilter === 'all' ? 'No bookings found' : `No ${activeFilter} bookings found`}
+            </h2>
+            <p className="text-gray-600 mb-6">
+              {activeFilter === 'all'
+                ? "You haven't made any bookings yet."
+                : `You don't have any bookings with ${activeFilter} status.`}
+            </p>
+            <button
+              onClick={() => (activeFilter === 'all' ? navigate('/') : filterBookings('all'))}
               className="bg-yellow-600 hover:bg-yellow-700 text-white px-6 py-2 rounded-lg transition duration-300"
             >
-              Browse Villas
+              {activeFilter === 'all' ? 'Browse Villas' : 'Show All Bookings'}
             </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-8">
-            {filteredBookings.map((booking) => (
+            {bookings.map((booking) => (
               <div key={booking.id ?? booking._id} className="bg-white rounded-xl overflow-hidden shadow-md border border-gray-200 hover:shadow-lg transition duration-300">
                 <div className="md:flex">
                   {/* Villa Image */}
                   <div className="md:w-1/3 h-72 md:h-auto relative overflow-hidden">
-                    <img 
-                      src={getVillaImage(booking.villaName)} 
-                      alt={booking.villaName || 'Villa'} 
+                    <img
+                      src={coverSrc(booking.villaName, true)}
+                      alt={booking.villaName || 'Villa'}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover transition-transform duration-500 hover:scale-110"
+                      onError={(e) => {
+                        if (e.currentTarget.dataset.fbk) return;
+                        e.currentTarget.dataset.fbk = "1";
+                        e.currentTarget.src = "/placeholder.svg";
+                      }}
                     />
                     <div className="absolute top-0 left-0 m-4">
                       <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium capitalize ${getStatusBadge(booking.status)}`}>
@@ -404,6 +478,15 @@ const MyBookings = () => {
                           <MapPin className="h-4 w-4 mr-1 text-yellow-600" />
                           {booking.location || 'Location not specified'}
                         </p>
+                        {resolveBookingAddress(booking) && (
+                          <p className="text-gray-500 text-sm flex items-start mb-3">
+                            <MapPin className="h-4 w-4 mr-1 mt-0.5 text-yellow-600 flex-shrink-0" />
+                            <span className="break-words">
+                              <span className="text-gray-400">Booking address: </span>
+                              {resolveBookingAddress(booking)}
+                            </span>
+                          </p>
+                        )}
                       </div>
                       
                       {/* Price Display */}
@@ -428,7 +511,7 @@ const MyBookings = () => {
                           <p className="font-medium text-gray-800">{formatDate(booking.checkIn)}</p>
                           {booking.checkInTime && (
                             <p className="text-xs text-gray-500">
-                              {booking.checkInTime} ({formatTimeFor12Hour(booking.checkInTime)})
+                              {formatTimeFor12Hour(booking.checkInTime)}
                             </p>
                           )}
                         </div>
@@ -443,7 +526,7 @@ const MyBookings = () => {
                           <p className="font-medium text-gray-800">{formatDate(booking.checkOut)}</p>
                           {booking.checkOutTime && (
                             <p className="text-xs text-gray-500">
-                              {booking.checkOutTime} ({formatTimeFor12Hour(booking.checkOutTime)})
+                              {formatTimeFor12Hour(booking.checkOutTime)}
                             </p>
                           )}
                         </div>
@@ -455,7 +538,7 @@ const MyBookings = () => {
                         </div>
                         <div>
                           <p className="text-sm text-gray-500">Guests</p>
-                          <p className="font-medium text-gray-800">{booking.guests} {booking.guests === 1 ? 'Guest' : 'Guests'}</p>
+                          <p className="font-medium text-gray-800">{Number(booking.guests) > 0 ? `${booking.guests} ${booking.guests === 1 ? 'Guest' : 'Guests'}` : '—'}</p>
                           {booking.infants > 0 && (
                             <p className="text-xs text-gray-500">+ {booking.infants} infant{booking.infants > 1 ? 's' : ''}</p>
                           )}
@@ -464,17 +547,31 @@ const MyBookings = () => {
                     </div>
                     
                     {/* Additional Booking Info */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
                       <div className="bg-gray-50 p-3 rounded-lg border border-gray-100">
                         <p className="text-sm text-gray-500">Guest Name</p>
                         <p className="font-medium text-gray-800">{booking.guestName || 'Not specified'}</p>
                       </div>
-                      
+
+                      <div className="bg-gray-50 p-3 rounded-lg border border-gray-100">
+                        <p className="text-sm text-gray-500">Booking ID</p>
+                        <p className="font-medium text-gray-800" title={booking.id ?? booking._id}>
+                          #{getBookingRef(booking)}
+                        </p>
+                        <p className="text-[10px] text-gray-400 font-mono break-all mt-0.5">{booking.id ?? booking._id}</p>
+                      </div>
+
                       <div className="bg-gray-50 p-3 rounded-lg border border-gray-100">
                         <p className="text-sm text-gray-500">Duration</p>
-                        <p className="font-medium text-gray-800">{booking.totalDays} {booking.totalDays === 1 ? 'Night' : 'Nights'}</p>
+                        <p className="font-medium text-gray-800">{Number(booking.totalDays) > 0 ? `${booking.totalDays} ${booking.totalDays === 1 ? 'Night' : 'Nights'}` : '—'}</p>
                       </div>
                     </div>
+
+                    {booking.createdAt && (
+                      <p className="text-xs text-gray-400 mt-2">
+                        Booked on {formatDate(booking.createdAt)} · {new Date(booking.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).toUpperCase()}
+                      </p>
+                    )}
 
                     {/* Expiry Information - Show only for expired bookings */}
                     {booking.status === 'expired' && booking.expiredAt && (
@@ -509,7 +606,7 @@ const MyBookings = () => {
                             state: { 
                               bookingId: booking.id ?? booking._id,
                               villaName: booking.villaName,
-                              villaImage: getVillaImage(booking.villaName) 
+                              villaImage: coverSrc(booking.villaName)
                             }
                           })} 
                           className="flex-1 sm:flex-none bg-yellow-600 text-white px-6 py-3 rounded-lg hover:bg-yellow-700 transition-colors duration-300 flex items-center justify-center gap-2 font-medium"

@@ -1,16 +1,15 @@
 
-import { useState, useEffect } from "react"
-import { motion } from "framer-motion"
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
+import { useState, useEffect, useRef, useCallback, useMemo } from "react"
+import { useServerRecovery } from "../context/ServerStatusContext"
+import { ChevronDown, ChevronLeft, ChevronRight, Heart } from "lucide-react"
 import PhotoGallery from "./PhotoGallery"
-import Ac from "../assets/Facilities/AC.png"
-import Kitchen from "../assets/Facilities/KITCHEN.png"
-import Parking from "../assets/Facilities/PARK.png"
-import Pool from "../assets/Facilities/p.png"
-import Wifi from "../assets/Facilities/WIFI.png"
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom"
+import { useAuth } from "../context/AuthContext"
 import { API_BASE_URL } from "../config/api"
+import { fetchVillasCached } from "../utils/apiClient"
 import { toast } from "../utils/toast"
+import { withCoverFirst, storageThumbUrl } from "../utils/villaImageUtils"
+import { fetchAllActiveOffers, lowestOfferAmountForDate } from "../utils/offersApi"
 
 // Custom CSS animations
 const styles = `
@@ -321,50 +320,264 @@ const villaImageCollections = {
   ],
 }
 
-const facilityIconMap = {
-  "Private Pool": Pool,
-  "Shared Pool": Pool,
-  "Free Parking": Parking,
-  AC: Ac,
-  WiFi: Wifi,
-  Kitchen: Kitchen,
-  Microwave: Kitchen,
-  Barbecue: Kitchen,
-  Gym: Kitchen,
-  "Pet Friendly": null,
-}
-
 // Main Component
+const PAGE_SIZE = 6
+
 const AllRooms = () => {
   const [villas, setVillas] = useState([])
-  const [filteredVillas, setFilteredVillas] = useState([])
+  const [activeOffers, setActiveOffers] = useState([])
   const [favorites, setFavorites] = useState(new Set())
-  const [sortBy, setSortBy] = useState("Recently Added")
+  const [sortBy, setSortBy] = useState("Featured")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [availabilityFailed, setAvailabilityFailed] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
   const navigate = useNavigate()
   const location = useLocation()
-  const [searchParams] = useSearchParams()
-  const guests = searchParams.get("guests")
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { isAuthenticated, authToken } = useAuth()
+  const guestsParam = searchParams.get("guests")
+
+  // Hero search params: validate once here. Invalid, reversed or past ranges
+  // are ignored (with a notice) instead of silently showing every villa as
+  // "available" for those dates.
+  const rawCheckIn = searchParams.get("checkIn") || ""
+  const rawCheckOut = searchParams.get("checkOut") || ""
+  const todayIST = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+  let validCheckIn = null
+  let validCheckOut = null
+  let searchNotice = ""
+  const isValidIsoDate = (str) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false
+    const [y, m, d] = str.split("-").map(Number)
+    const dt = new Date(Date.UTC(y, m - 1, d))
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+  }
+  if (rawCheckIn || rawCheckOut) {
+    if (!isValidIsoDate(rawCheckIn) || !isValidIsoDate(rawCheckOut)) {
+      searchNotice = "Those dates look invalid — showing all villas instead."
+    } else if (rawCheckOut <= rawCheckIn) {
+      searchNotice = "Check-out must be after check-in — showing all villas instead."
+    } else if (rawCheckIn < todayIST) {
+      searchNotice = "Those dates are in the past — showing all villas instead."
+    } else {
+      validCheckIn = rawCheckIn
+      validCheckOut = rawCheckOut
+    }
+  }
+  const guestsNumber = Number(guestsParam)
+  const guestsFilter = guestsParam && guestsParam !== "Any" && Number.isInteger(guestsNumber) && guestsNumber > 0 ? guestsNumber : null
+  const guestsInvalid = Boolean(guestsParam && guestsParam !== "Any" && guestsFilter === null)
+  // Offers are priced for the searched check-in date when present, else today (IST).
+  const offerDateStr = validCheckIn || todayIST
+  const offerPriceFor = (villa) => lowestOfferAmountForDate(activeOffers, villa.name, offerDateStr)
+  const formatChipDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
 
   // Filter states
-  const [priceRange, setPriceRange] = useState([0, 100000])
+  const [priceRange, setPriceRange] = useState([0, null])
   const [selectedTypes, setSelectedTypes] = useState([])
   const [selectedBedrooms, setSelectedBedrooms] = useState("Any")
-  const [selectedBeds, setSelectedBeds] = useState("Any")
   const [selectedAmenities, setSelectedAmenities] = useState([])
 
   // UI states
-  const [showPriceFilter, setShowPriceFilter] = useState(true)
   const [showTypeFilter, setShowTypeFilter] = useState(true)
-  const [showRoomsFilter, setShowRoomsFilter] = useState(true)
-  const [showAmenitiesFilter, setShowAmenitiesFilter] = useState(true)
   const [cardImageIndexes, setCardImageIndexes] = useState({})
   const [showPhotoGallery, setShowPhotoGallery] = useState(false)
   const [selectedVilla, setSelectedVilla] = useState(null)
+  const [page, setPage] = useState(1)
 
-  // Close handler for photo gallery - SINGLE DECLARATION
+  const villasRef = useRef([])
+  const requestSeqRef = useRef(0)
+
+  // Local image collections are only a fallback when the DB has no images.
+  const getBestMatchingVillaImages = (villaName) => {
+    if (villaImageCollections[villaName]) {
+      return villaImageCollections[villaName]
+    }
+    const lowercaseVillaName = (villaName || "").toLowerCase().trim()
+    for (const [key, imageArray] of Object.entries(villaImageCollections)) {
+      if (key.toLowerCase().trim() === lowercaseVillaName) {
+        return imageArray
+      }
+    }
+    for (const [key, imageArray] of Object.entries(villaImageCollections)) {
+      if (lowercaseVillaName.includes(key.toLowerCase()) || key.toLowerCase().includes(lowercaseVillaName)) {
+        return imageArray
+      }
+    }
+    const nameKeywords = {
+      hermes: "Hermes Villa 4Bhk",
+      rooftop: "Rooftop Villa 2Bhk",
+      "ram new": "Ram New Water Villa 5Bhk",
+      "new ram": "Ram New Water Villa 5Bhk",
+      ramnew: "Ram New Water Villa 5Bhk",
+      opal: "Opal Villa",
+      amrith: "Amrith Palace",
+      palace: "Amrith Palace",
+      "east coast": "East Coast Villa",
+      eastcoast: "East Coast Villa",
+      "ram water": "Ram Water Villa",
+      ramwater: "Ram Water Villa",
+      empire: "Empire Anand Villa Samudra",
+      anand: "Empire Anand Villa Samudra",
+      samudra: "Empire Anand Villa Samudra",
+    }
+    for (const [keyword, villaKey] of Object.entries(nameKeywords)) {
+      if (lowercaseVillaName.includes(keyword)) {
+        return villaImageCollections[villaKey]
+      }
+    }
+    return null
+  }
+
+  const fetchVillas = useCallback(async (force = false) => {
+    const seq = ++requestSeqRef.current
+    if (villasRef.current.length === 0) setLoading(true)
+    setAvailabilityFailed(false)
+    try {
+      const [data, availabilityResponse] = await Promise.all([
+        fetchVillasCached(force),
+        validCheckIn && validCheckOut
+          ? fetch(`${API_BASE_URL}/api/bookings/search?checkIn=${encodeURIComponent(validCheckIn)}&checkOut=${encodeURIComponent(validCheckOut)}`).catch(() => null)
+          : Promise.resolve(null),
+      ])
+      if (seq !== requestSeqRef.current) return // stale response; a newer fetch owns the UI
+      const villaList = Array.isArray(data) ? data : (data?.villas || data?.data || [])
+
+      let unavailableIds = new Set()
+      if (validCheckIn && validCheckOut) {
+        if (availabilityResponse && availabilityResponse.ok) {
+          const availabilityData = await availabilityResponse.json().catch(() => null)
+          if (seq !== requestSeqRef.current) return
+          if (availabilityData) {
+            unavailableIds = new Set(availabilityData.unavailableVillaIds || [])
+          } else {
+            setAvailabilityFailed(true)
+          }
+        } else {
+          // Availability unknown: show everything, but say so (see the
+          // notice under the toolbar) rather than implying every villa is
+          // free for those dates.
+          setAvailabilityFailed(true)
+        }
+      }
+
+      // DB/Supabase images first (cover = order 1); local collections only as fallback
+      const transformedData = villaList.filter((villa) => !unavailableIds.has(String(villa.id || villa._id))).map((villa, index) => {
+        let images
+        const villaName = villa.name || ""
+        if (Array.isArray(villa.images) && villa.images.length > 0) {
+          images = withCoverFirst(villa.images, villa.mainImage)
+        } else if (villa.mainImage) {
+          images = [villa.mainImage]
+        } else {
+          images = getBestMatchingVillaImages(villaName) || []
+        }
+        const generatedId = villa.id || villa._id || `villa-${(villa.name || "").toLowerCase().replace(/\s+/g, "-")}-${index}`
+        const isOpal = (villa.name || "").trim().toLowerCase() === "opal villa"
+        let price = Number(villa.price) || 0
+        let weekdayPrice = Number(villa.weekdayPrice) || price
+        let weekendPrice = Number(villa.weekendPrice) || Number(villa.weekendprice) || 0
+        if (isOpal) {
+          price = 40000
+          weekdayPrice = 40000
+          weekendPrice = 45000
+        }
+        let amenities = []
+        if (Array.isArray(villa.amenities)) {
+          amenities = villa.amenities
+        } else if (villa.facilities && Array.isArray(villa.facilities)) {
+          amenities = villa.facilities.map((facility) => facility.name || facility)
+        }
+        return {
+          id: generatedId,
+          _id: villa._id,
+          name: villa.name || `Villa ${index + 1}`,
+          location: villa.location || "",
+          price: price,
+          weekdayPrice: weekdayPrice,
+          weekendPrice: weekendPrice,
+          description: villa.description || "",
+          images: images,
+          mainImage: villa.mainImage || images[0] || null,
+          guests: villa.guests || 0,
+          bedrooms: villa.bedrooms || 0,
+          bathrooms: villa.bathrooms || villa.bedrooms || 0,
+          rating: Number(villa.rating) || 0,
+          amenities: amenities.length > 0 ? amenities : [],
+          type: villa.type || "VILLA",
+          createdAt: villa.createdAt || "",
+        }
+      })
+
+      villasRef.current = transformedData
+      setVillas(transformedData)
+      setError(null)
+      setLoading(false)
+    } catch (err) {
+      if (seq !== requestSeqRef.current) return
+      console.error("Error fetching villas:", err)
+      setError(new Error(err instanceof TypeError
+        ? "Cannot reach the server. Please check your connection and try again."
+        : "We couldn't load the villas right now. Please try again in a moment."))
+      setLoading(false)
+    }
+  }, [validCheckIn, validCheckOut])
+
+  const loadOffers = useCallback(async (force = false) => {
+    const res = await fetchAllActiveOffers(force ? { force: true } : undefined)
+    if (res.offers) setActiveOffers(res.offers)
+  }, [])
+
+  useEffect(() => {
+    fetchVillas()
+    loadOffers()
+  }, [fetchVillas, loadOffers])
+
+  // Refetch automatically when the server recovers from an outage (no hard
+  // refresh needed); the ref always points at the latest loaders.
+  const reloadRef = useRef(null)
+  useEffect(() => {
+    reloadRef.current = () => { fetchVillas(true); loadOffers(true) }
+  })
+  useServerRecovery(() => reloadRef.current?.())
+
+  // Favorite villa IDs for the signed-in user (cleared on sign-out).
+  // Deduped per token while in flight: React StrictMode runs mount effects
+  // twice in dev, and the same request must not fire twice.
+  const favoritesReqRef = useRef({ token: null, promise: null })
+  useEffect(() => {
+    if (!isAuthenticated || !authToken) {
+      favoritesReqRef.current = { token: null, promise: null }
+      setFavorites(new Set())
+      return
+    }
+    let cancelled = false
+    if (!favoritesReqRef.current.promise || favoritesReqRef.current.token !== authToken) {
+      const promise = fetch(`${API_BASE_URL}/api/users/favorites`, { headers: { Authorization: `Bearer ${authToken}` } })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+      favoritesReqRef.current = { token: authToken, promise }
+    }
+    favoritesReqRef.current.promise.then((data) => {
+      if (!cancelled && data?.success) {
+        setFavorites(new Set((data.favorites || []).map((f) => String(f.villaId || f.villa_id || "")).filter(Boolean)))
+      }
+    })
+    return () => { cancelled = true }
+  }, [isAuthenticated, authToken])
+
+  const clearSearchParams = () => {
+    const params = new URLSearchParams(searchParams)
+    params.delete("checkIn")
+    params.delete("checkOut")
+    params.delete("guests")
+    setSearchParams(params, { replace: true })
+  }
+
+  // Close handler for photo gallery. Deliberately does NOT navigate: the
+  // gallery never pushed a history entry, and navigating to the bare
+  // pathname would strip ?checkIn/?guests from the URL.
   const closePhotoGallery = (e) => {
     if (e) {
       e.preventDefault()
@@ -372,408 +585,176 @@ const AllRooms = () => {
     }
     setShowPhotoGallery(false)
     setSelectedVilla(null)
-    // Re-enable body scrolling
     document.body.style.overflow = "unset"
     document.body.classList.remove("modal-open")
-    // Ensure we stay on current page
-    navigate(location.pathname || '/', { replace: true })
   }
 
-  useEffect(() => {
-    // Read URL search params from Hero component
-    const checkIn = searchParams.get('checkIn')
-    const checkOut = searchParams.get('checkOut')
-    if (guests) setSelectedBedrooms(guests === 'Any' ? 'Any' : guests)
-
-    const fetchVillas = async () => {
-      try {
-        setLoading(true)
-        console.log("Fetching villas from:", `${API_BASE_URL}/api/villas`)
-
-        const response = await fetch(`${API_BASE_URL}/api/villas`)
-        const availabilityResponse = checkIn && checkOut
-          ? await fetch(`${API_BASE_URL}/api/bookings/search?checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`)
-          : null
-        if (!response.ok) {
-          console.error("API Error:", response.status, response.statusText)
-          throw new Error(`Network response was not ok: ${response.status} ${response.statusText}`)
-        }
-
-        const data = await response.json()
-        console.log("API Response data:", data)
-
-        const villaList = Array.isArray(data) ? data : (data.villas || data.data || [])
-        const availabilityData = availabilityResponse?.ok ? await availabilityResponse.json() : null
-        const unavailableIds = new Set(availabilityData?.unavailableVillaIds || [])
-
-        if (villaList.length === 0) {
-          console.warn("API returned empty data")
-          setVillas([])
-          setFilteredVillas([])
-          setLoading(false)
-          return
-        }
-
-        // Process villa data and handle images properly
-        const transformedData = villaList.filter((villa) => !unavailableIds.has(String(villa.id || villa._id))).map((villa, index) => {
-          // Check if this villa has a local image collection
-          let images
-
-          // Helper function to find the best matching villa name
-          const getBestMatchingVillaImages = (villaName) => {
-            // Direct match
-            if (villaImageCollections[villaName]) {
-              return villaImageCollections[villaName]
-            }
-
-            // Case insensitive match
-            const lowercaseVillaName = villaName.toLowerCase().trim()
-            for (const [key, imageArray] of Object.entries(villaImageCollections)) {
-              if (key.toLowerCase().trim() === lowercaseVillaName) {
-                return imageArray
-              }
-            }
-
-            // Partial match (for villas with slightly different names)
-            for (const [key, imageArray] of Object.entries(villaImageCollections)) {
-              if (lowercaseVillaName.includes(key.toLowerCase()) || key.toLowerCase().includes(lowercaseVillaName)) {
-                return imageArray
-              }
-            }
-
-            // Check for specific keywords in names
-            const nameKeywords = {
-              hermes: "Hermes Villa 4Bhk",
-              rooftop: "Rooftop Villa 2Bhk",
-              "ram new": "Ram New Water Villa 5Bhk",
-              "new ram": "Ram New Water Villa 5Bhk",
-              ramnew: "Ram New Water Villa 5Bhk",
-              opal: "Opal Villa",
-              amrith: "Amrith Palace",
-              palace: "Amrith Palace",
-              "east coast": "East Coast Villa",
-              eastcoast: "East Coast Villa",
-              "ram water": "Ram Water Villa",
-              ramwater: "Ram Water Villa",
-              empire: "Empire Anand Villa Samudra",
-              anand: "Empire Anand Villa Samudra",
-              samudra: "Empire Anand Villa Samudra",
-            }
-
-            for (const [keyword, villaKey] of Object.entries(nameKeywords)) {
-              if (lowercaseVillaName.includes(keyword)) {
-                return villaImageCollections[villaKey]
-              }
-            }
-
-            // Return default images if no match found
-            return null
-          }
-
-          // Try to find matching images for this villa
-          const villaName = villa.name || ""
-          images = getBestMatchingVillaImages(villaName)
-
-          // If no match found, use backend images or show placeholder
-          if (!images) {
-            if (Array.isArray(villa.images) && villa.images.length > 0) {
-              images = villa.images
-            } else {
-              // No images available - will show placeholder in UI
-              images = []
-            }
-          }
-
-          // Generate a unique ID based on backend id or name
-          const generatedId = villa.id || villa._id || `villa-${(villa.name || "").toLowerCase().replace(/\s+/g, "-")}-${index}`
-
-          // Use backend price directly - no fallback pricing since backend is the authority
-          let price = Number(villa.price) || 0
-          if ((villa.name || "").trim().toLowerCase() === "opal villa") {
-            price = 40000
-          }
-
-          // Extract amenities from backend if available
-          let amenities = []
-          if (Array.isArray(villa.amenities)) {
-            amenities = villa.amenities
-          } else if (villa.facilities && Array.isArray(villa.facilities)) {
-            amenities = villa.facilities.map((facility) => facility.name || facility)
-          }
-
-          return {
-            id: generatedId,
-            _id: villa._id,
-            name: villa.name || `Villa ${index + 1}`,
-            // No invented location, occupancy or rating: an unknown value renders
-            // as unknown instead of random data the guest would rely on.
-            location: villa.location || "",
-            price: price,
-            weekdayPrice: Number(villa.weekdayPrice) || price,
-            weekendPrice: Number(villa.weekendPrice) || Number(villa.weekendprice) || 0,
-            description: villa.description || "",
-            images: images,
-            guests: villa.guests || 0,
-            bedrooms: villa.bedrooms || 0,
-            bathrooms: villa.bathrooms || villa.bedrooms || 0,
-            rating: Number(villa.rating) || 0,
-            amenities: amenities.length > 0 ? amenities : [],
-            type: villa.type || "VILLA",
-          }
-        })
-
-        console.log("Transformed villa data:", transformedData)
-
-        setVillas(transformedData)
-        // Apply any currently active filters
-        const filtered = applyAllFilters(transformedData)
-        setFilteredVillas(filtered)
-        setLoading(false)
-      } catch (error) {
-        console.error("Error fetching villas:", error)
-        setError(error)
-        setLoading(false)
-
-        // Fallback to show something if the API fails
-        createFallbackVillas()
-      }
-    }
-
-    fetchVillas()
-  }, [])
-
-  // Function to create fallback villas if API fails
-  const createFallbackVillas = () => {
-    try {
-      console.log("Creating fallback villas")
-
-      // Create some fallback villas using our predefined image collections
-      const fallbackVillas = []
-
-      Object.entries(villaImageCollections).forEach(([name, images], index) => {
-        fallbackVillas.push({
-          id: `fallback-villa-${index}`,
-          _id: `fallback-${index}`,
-          name: name,
-          // This list only appears when the API is unreachable. It shows names and
-          // photographs we hold locally, and leaves price, location and occupancy
-          // blank rather than presenting invented figures as real.
-          location: "",
-          price: 0,
-          description: "",
-          images: images,
-          guests: 0,
-          bedrooms: 0,
-          bathrooms: 0,
-          rating: 0,
-          amenities: [],
-          type: "VILLA",
-        })
-      })
-
-      setVillas(fallbackVillas)
-      // Sort fallback villas in the preferred order before setting them
-      const sortedFallbackVillas = sortVillasByPreferredOrder(fallbackVillas)
-      setFilteredVillas(sortedFallbackVillas)
-      setLoading(false)
-    } catch (fallbackError) {
-      console.error("Even fallback creation failed:", fallbackError)
-    }
-  }
-
-  // Apply all active filters function - separated for reusability
-  const applyAllFilters = (villasToFilter) => {
-    const filtered = villasToFilter.filter((villa) => {
-      // Price filter
-      if (villa.price < priceRange[0] || villa.price > priceRange[1]) return false
-
-      // Location filter
-      if (selectedTypes.length > 0 && !selectedTypes.some(type => (villa.location || "").toLowerCase().includes(type.toLowerCase()))) return false
-
-      // Bedrooms filter
-      if (selectedBedrooms !== "Any" && villa.bedrooms !== Number.parseInt(selectedBedrooms)) return false
-      if (guests && guests !== "Any" && Number(villa.guests || 0) < Number(guests)) return false
-
-      // Beds filter
-      if (selectedBeds !== "Any" && (villa.beds || villa.bedrooms) !== Number.parseInt(selectedBeds)) return false
-
-      // Amenities filter
-      if (selectedAmenities.length > 0) {
-        const hasAllAmenities = selectedAmenities.every((amenity) =>
-          villa.amenities.some((a) => a.toLowerCase().includes(amenity.toLowerCase())),
-        )
-        if (!hasAllAmenities) return false
-      }
-
-      // Search term filter (if active)
-      if (
-        searchTerm &&
-        !villa.name.toLowerCase().includes(searchTerm.toLowerCase()) &&
-        !villa.location.toLowerCase().includes(searchTerm.toLowerCase())
-      ) {
-        return false
-      }
-
-      return true
-    })
-
-    // Apply sorting
-    let sorted = [...filtered]
-    if (sortBy === "Price: Low to High") {
-      sorted.sort((a, b) => a.price - b.price)
-    } else if (sortBy === "Price: High to Low") {
-      sorted.sort((a, b) => b.price - a.price)
-    } else if (sortBy === "Rating") {
-      sorted.sort((a, b) => b.rating - a.rating)
-    } else {
-      // Apply custom preferred order sorting
-      sorted = sortVillasByPreferredOrder(sorted)
-    }
-
-    return sorted
-  }
-
-  // Add this function after the applyAllFilters function (around line 455)
-
-  const sortVillasByPreferredOrder = (villas) => {
-    // Define the preferred order
+  // Featured order: exact name match first, then whole-phrase match, so
+  // "Lavish Villa I" never claims "Lavish Villa II/III".
+  function sortVillasByPreferredOrder(list) {
     const preferredOrder = [
       "Empire Anand Villa Samudra",
       "Amrith Palace",
       "East Coast Villa",
-      "Ram Water Villa", 
+      "Ram Water Villa",
       "Lavish Villa I",
       "Lavish Villa II",
       "Lavish Villa III",
       "Opal Villa",
       "Hermes Villa 4Bhk",
       "Ram New Water Villa 5Bhk",
-      "Rooftop Villa 2Bhk"
-    ];
-    
-    // Create a sorting function based on the preferred order
-    return [...villas].sort((a, b) => {
-      // Get villa name index in the preferred order array
-      const aIndex = preferredOrder.findIndex(name => 
-        a.name.toLowerCase().includes(name.toLowerCase())
-      );
-      
-      const bIndex = preferredOrder.findIndex(name => 
-        b.name.toLowerCase().includes(name.toLowerCase())
-      );
-      
-      // If both villas are in the preferred order, sort by their position
-      if (aIndex !== -1 && bIndex !== -1) {
-        return aIndex - bIndex;
+      "Rooftop Villa 2Bhk",
+    ]
+    const rank = (villa) => {
+      const n = (villa.name || "").toLowerCase().trim()
+      for (let i = 0; i < preferredOrder.length; i++) {
+        if (n === preferredOrder[i].toLowerCase()) return i
       }
-      
-      // If only one villa is in the preferred order, prioritize it
-      if (aIndex !== -1) return -1;
-      if (bIndex !== -1) return 1;
-      
-      // For villas not in the preferred order, maintain original order
-      return 0;
-    });
-  };
-
-  useEffect(() => {
-    // When filters change, apply them to the main villa list
-    if (villas.length > 0) {
-      const filtered = applyAllFilters(villas)
-      setFilteredVillas(filtered)
+      for (let i = 0; i < preferredOrder.length; i++) {
+        const p = preferredOrder[i].toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        if (new RegExp(`(?<![a-z])${p}(?![a-z])`).test(n)) return i
+      }
+      return preferredOrder.length
     }
-  }, [priceRange, selectedTypes, selectedBedrooms, selectedBeds, selectedAmenities, sortBy, searchTerm])
+    return [...list].sort((a, b) => rank(a) - rank(b))
+  }
 
-  // Live search effect
+  const maxPriceCeil = useMemo(() => {
+    const max = villas.reduce((mx, v) => Math.max(mx, Number(v.price) || 0), 0)
+    return Math.max(10000, Math.ceil(max / 5000) * 5000)
+  }, [villas])
+  const maxBedrooms = useMemo(() => villas.reduce((mx, v) => Math.max(mx, v.bedrooms || 0), 0), [villas])
+  const allAmenities = useMemo(
+    () => [...new Set(villas.flatMap((v) => v.amenities || []))].sort((a, b) => a.localeCompare(b)),
+    [villas],
+  )
+
+  // Single derived pipeline: every filter/sort/search combines here, so no
+  // two effects can overwrite each other's results.
+  const filteredVillas = useMemo(() => {
+    const searchLower = searchTerm.toLowerCase().trim()
+    const filtered = villas.filter((villa) => {
+      const upperPrice = priceRange[1] == null ? Infinity : priceRange[1]
+      if (villa.price < priceRange[0] || villa.price > upperPrice) return false
+      if (selectedTypes.length > 0 && !selectedTypes.some((type) => (villa.location || "").toLowerCase().includes(type.toLowerCase()))) return false
+      if (selectedBedrooms !== "Any" && villa.bedrooms !== Number.parseInt(selectedBedrooms)) return false
+      if (guestsFilter !== null && (villa.guests || 0) < guestsFilter) return false
+      if (selectedAmenities.length > 0) {
+        const hasAll = selectedAmenities.every((amenity) => villa.amenities.some((a) => a.toLowerCase().includes(amenity.toLowerCase())))
+        if (!hasAll) return false
+      }
+      if (searchLower) {
+        const hit = villa.name.toLowerCase().includes(searchLower)
+          || (villa.location || "").toLowerCase().includes(searchLower)
+          || (villa.description || "").toLowerCase().includes(searchLower)
+          || (villa.amenities || []).some((a) => a.toLowerCase().includes(searchLower))
+        if (!hit) return false
+      }
+      return true
+    })
+
+    const sorted = [...filtered]
+    if (sortBy === "Price: Low to High") sorted.sort((a, b) => a.price - b.price)
+    else if (sortBy === "Price: High to Low") sorted.sort((a, b) => b.price - a.price)
+    else if (sortBy === "Rating") sorted.sort((a, b) => b.rating - a.rating)
+    else if (sortBy === "Recently Added") sorted.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+    else return sortVillasByPreferredOrder(sorted) // Featured
+    return sorted
+  }, [villas, priceRange, selectedTypes, selectedBedrooms, selectedAmenities, searchTerm, sortBy, guestsFilter])
+
+  const totalPages = Math.max(1, Math.ceil(filteredVillas.length / PAGE_SIZE))
+  const pagedVillas = filteredVillas.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const pageItems = useMemo(() => {
+    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1)
+    const pages = new Set([1, totalPages])
+    if (page <= 3) {
+      pages.add(2); pages.add(3); pages.add(4)
+    } else if (page >= totalPages - 2) {
+      pages.add(totalPages - 3); pages.add(totalPages - 2); pages.add(totalPages - 1)
+    } else {
+      pages.add(page - 1); pages.add(page); pages.add(page + 1)
+    }
+    const sorted = [...pages].sort((a, b) => a - b)
+    const items = []
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0 && sorted[i] - sorted[i - 1] > 1) items.push("…")
+      items.push(sorted[i])
+    }
+    return items
+  }, [page, totalPages])
+
+  const goToPage = (n) => {
+    setPage(n)
+    document.getElementById("villa-results-top")?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }
+
+  // Any filter/search/sort change returns to the first page.
   useEffect(() => {
-    const delayedSearch = setTimeout(() => {
-      performLocalSearch()
-    }, 300) // 300ms delay for better UX
+    setPage(1)
+  }, [priceRange, selectedTypes, selectedBedrooms, selectedAmenities, sortBy, searchTerm, guestsParam, validCheckIn, validCheckOut])
 
-    return () => clearTimeout(delayedSearch)
-  }, [searchTerm])
+  // Keep the current page valid when the list shrinks (e.g. after a reload).
+  // Functional update so it can never override the filter-change reset to 1
+  // when both effects run in the same commit.
+  useEffect(() => {
+    setPage((p) => (p > totalPages ? totalPages : p))
+  }, [totalPages])
 
   const clearFilters = () => {
-    setPriceRange([0, 50000])
+    setPriceRange([0, null])
     setSelectedTypes([])
     setSelectedBedrooms("Any")
-    setSelectedBeds("Any")
     setSelectedAmenities([])
+    setSearchTerm("")
+    setSortBy("Featured")
   }
 
-  const toggleFavorite = (villaId) => {
-    const newFavorites = new Set(favorites)
-    if (newFavorites.has(villaId)) {
-      newFavorites.delete(villaId)
-    } else {
-      newFavorites.add(villaId)
+  const clearDestination = () => setSelectedTypes([])
+
+  const favoriteBusyRef = useRef(new Set())
+  const toggleFavorite = async (e, villa) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!isAuthenticated || !authToken) {
+      toast.info("Please log in to save this villa to your favorites.")
+      navigate("/sign-in?redirect=" + encodeURIComponent(location.pathname + location.search))
+      return
     }
-    setFavorites(newFavorites)
-  }
-
-  // Function to download all villa images
-  const downloadVillaImages = async (villa) => {
+    const busyKey = String(villa.id || villa._id || "")
+    if (favoriteBusyRef.current.has(busyKey)) return // ignore rapid double-clicks
+    favoriteBusyRef.current.add(busyKey)
+    const villaId = String(villa.id || villa._id || "")
+    const isFav = favorites.has(villaId)
     try {
-      const images = villa.images || []
-      if (images.length === 0) {
-        toast.warning("This villa has no images to download.");
-        return
+      if (isFav) {
+        const r = await fetch(`${API_BASE_URL}/api/users/favorites/${villaId}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${authToken}` },
+        })
+        if (!r.ok) throw new Error("delete failed")
+        setFavorites((prev) => { const next = new Set(prev); next.delete(villaId); return next })
+        toast.success("Villa removed from your favorites.")
+      } else {
+        const r = await fetch(`${API_BASE_URL}/api/users/favorites`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+          body: JSON.stringify({
+            villaId: villa._id || villa.id,
+            villaName: villa.name,
+            villaLocation: villa.location,
+            villaPrice: villa.price,
+            villaImage: villa.images && villa.images.length > 0 ? villa.images[0] : null,
+          }),
+        })
+        if (!r.ok) throw new Error("add failed")
+        setFavorites((prev) => new Set(prev).add(villaId))
+        toast.success("Villa added to your favorites!")
       }
-
-      // Show loading notification
-      toast.info(`Preparing to download ${images.length} image(s) for ${villa.name}`);
-
-      // Create a ZIP file or download all images in a folder-like structure
-      const folderName = villa.name.replace(/\s+/g, "_").replace(/[^a-zA-Z0-9_]/g, "")
-
-      // Download each image with folder-like naming
-      for (let i = 0; i < images.length; i++) {
-        const imageUrl = images[i]
-        const fileName = `${folderName}_${(i + 1).toString().padStart(2, "0")}.jpg`
-
-        try {
-          // Fetch the image as blob
-          const response = await fetch(imageUrl)
-          const blob = await response.blob()
-
-          // Create a temporary anchor element to trigger download
-          const link = document.createElement("a")
-          const url = window.URL.createObjectURL(blob)
-          link.href = url
-          link.download = fileName
-          document.body.appendChild(link)
-          link.click()
-          document.body.removeChild(link)
-          window.URL.revokeObjectURL(url)
-
-          // Small delay between downloads to avoid overwhelming the browser
-          if (i < images.length - 1) {
-            await new Promise((resolve) => setTimeout(resolve, 800))
-          }
-        } catch (error) {
-          console.error(`Failed to download image ${i + 1}:`, error)
-          // Try alternative download method
-          try {
-            const link = document.createElement("a")
-            link.href = imageUrl
-            link.download = fileName
-            link.target = "_blank"
-            document.body.appendChild(link)
-            link.click()
-            document.body.removeChild(link)
-          } catch (fallbackError) {
-            console.error(`Fallback download also failed for image ${i + 1}:`, fallbackError)
-          }
-        }
-      }
-
-      // Success notification
-      setTimeout(() => {
-        toast.success(`Successfully downloaded ${images.length} image(s) for ${villa.name}`);
-      }, 1500)
-    } catch (error) {
-      console.error("Error downloading villa images:", error)
-      toast.error("There was an error downloading the images. Please try again.");
+    } catch (err) {
+      console.error("Error updating favorites:", err)
+      toast.error("There was a problem updating your favorites. Please try again.")
+    } finally {
+      favoriteBusyRef.current.delete(busyKey)
     }
   }
 
@@ -809,102 +790,6 @@ const AllRooms = () => {
       // Prevent body scroll when modal opens
       document.body.style.overflow = "hidden"
       document.body.classList.add("modal-open")
-      // Ensure we stay on current page
-      window.history.replaceState(null, "", window.location.pathname)
-    }
-  }
-
-  // Add a search handler with live search
-  const handleSearch = async (e) => {
-    if (e) e.preventDefault()
-    if (!searchTerm.trim()) {
-      // If empty search, show all villas
-      setFilteredVillas(villas)
-      return
-    }
-
-    setLoading(true)
-    setError(null)
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/villas`)
-
-      if (response.ok) {
-        const data = await response.json()
-        const rawList = Array.isArray(data) ? data : (data.villas || data.data || []);
-        const filtered = searchTerm
-          ? rawList.filter(v => (v.location || '').toLowerCase().includes(searchTerm.toLowerCase()) || (v.name || '').toLowerCase().includes(searchTerm.toLowerCase()))
-          : rawList;
-        const transformedData = filtered.map((villa, index) => {
-          let images = villa.images || []
-          if (images.length === 1 && images[0] === "empireAnandVillaImages") {
-            images = []
-          }
-
-          const generatedId = villa._id || `villa-${villa.name.toLowerCase().replace(/\s+/g, "-")}-${index}`
-
-          return {
-            id: generatedId,
-            _id: villa._id,
-            name: villa.name,
-            location: villa.location,
-            price: villa.price || 0,
-            description: villa.description,
-            images,
-            guests: villa.guests || 0,
-            bedrooms: villa.bedrooms || 0,
-            bathrooms: villa.bathrooms || 0,
-            rating: villa.rating || 4.5,
-            amenities: villa.facilities?.map((f) => f.name) || [],
-            type: villa.type || "VILLA",
-          }
-        })
-
-        setVillas(transformedData)
-        // Limit to only 6 villas
-        setFilteredVillas(transformedData.slice(0, 6))
-      } else {
-        // Fallback to local search if API fails
-        performLocalSearch()
-      }
-    } catch (err) {
-      // Fallback to local search on error
-      performLocalSearch()
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // Local search function
-  const performLocalSearch = () => {
-    if (!villas || villas.length === 0) return
-    const searchLower = searchTerm.toLowerCase().trim()
-    if (!searchLower) {
-      setFilteredVillas(applyAllFilters(villas))
-      return
-    }
-    const filtered = villas.filter((villa) => {
-      return (
-        villa.name.toLowerCase().includes(searchLower) ||
-        (villa.location || "").toLowerCase().includes(searchLower) ||
-        villa.description?.toLowerCase().includes(searchLower) ||
-        (villa.amenities && villa.amenities.some((amenity) => amenity.toLowerCase().includes(searchLower)))
-      )
-    })
-    setFilteredVillas(filtered)
-  }
-
-  // Helper function to get fallback images based on villa name
-  const getFallbackImages = (villaName) => {
-    const lowerName = villaName.toLowerCase()
-    if (lowerName.includes("amrith") || lowerName.includes("palace")) {
-      return villaImageCollections["Amrith Palace"].slice(0, 5)
-    } else if (lowerName.includes("east") || lowerName.includes("coast")) {
-      return villaImageCollections["East Coast Villa"].slice(0, 5)
-    } else if (lowerName.includes("ram") || lowerName.includes("water")) {
-      return villaImageCollections["Ram Water Villa"].slice(0, 5)
-    } else {
-      return villaImageCollections["Empire Anand Villa Samudra"].slice(0, 5)
     }
   }
 
@@ -924,8 +809,9 @@ const AllRooms = () => {
     )
   }
 
-  // Show error state with retry option
-  if (error) {
+  // Show error state with retry option (only when there is nothing to show;
+    // with fallback data present we render the list under a warning banner)
+  if (error && villas.length === 0) {
     return (
       <div className="flex justify-center items-center min-h-[60vh] bg-white px-4">
         <div className="text-center p-6 sm:p-8 rounded-2xl bg-white border border-gray-200 max-w-md w-full">
@@ -942,20 +828,14 @@ const AllRooms = () => {
           <p className="text-lg sm:text-xl text-gray-800 mb-1 font-semibold">Unable to Load Villas</p>
           <p className="text-xs sm:text-sm text-gray-500 mb-4">We encountered a problem while fetching villa data.</p>
           <div className="bg-gray-50 p-3 rounded-xl text-left mb-5 overflow-auto max-h-24 border border-gray-100">
-            <p className="text-xs text-red-600 font-mono">{error.message || "Unknown error"}</p>
+            <p className="text-sm text-gray-600">{error.message || "Please try again in a moment."}</p>
           </div>
           <div className="flex flex-wrap gap-3 justify-center">
             <button
-              onClick={() => window.location.reload()}
+              onClick={() => { fetchVillas(true); loadOffers(true) }}
               className="bg-[#D4AF37] text-white px-4 py-2 sm:px-5 sm:py-2.5 rounded-xl hover:bg-[#c5a028] transition-colors font-medium text-xs sm:text-sm"
             >
               Retry
-            </button>
-            <button
-              onClick={createFallbackVillas}
-              className="bg-gray-100 text-gray-800 px-4 py-2 sm:px-5 sm:py-2.5 rounded-xl hover:bg-gray-200 transition-colors font-medium text-xs sm:text-sm border border-gray-200"
-            >
-              Load Sample Villas
             </button>
           </div>
         </div>
@@ -966,6 +846,12 @@ const AllRooms = () => {
   // Show villa listing page
   return (
     <div className="min-h-screen bg-white">
+      {error && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-800 text-sm px-4 py-3 text-center" role="alert">
+          We couldn&apos;t reach the server — showing the last loaded villas. Prices may be stale.{" "}
+          <button type="button" className="underline font-semibold" onClick={() => { fetchVillas(true); loadOffers(true) }}>Retry</button>
+        </div>
+      )}
       {/* Clean Header Section */}
       <div className="bg-gradient-to-r from-amber-50/40 via-white to-amber-50/20 border-b border-gray-100 py-6 sm:py-8 lg:py-10">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1004,9 +890,31 @@ const AllRooms = () => {
           <div className="w-full lg:w-72 xl:w-80 flex-shrink-0 lg:sticky lg:top-24">
             <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-5">
               {/* Destination Filter */}
+              {/* Search by name / location / amenity */}
               <div>
+                <label htmlFor="villa-search" className="block text-base sm:text-lg text-gray-900 font-bold mb-3">Search Villas</label>
+                <div className="relative">
+                  <input
+                    id="villa-search"
+                    type="search"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Name, location, amenity..."
+                    className="w-full rounded-xl border border-gray-200 bg-gray-50/50 px-3.5 py-2.5 pr-16 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#D4AF37] focus:border-transparent"
+                  />
+                  {searchTerm && (
+                    <button type="button" onClick={() => setSearchTerm("")} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#D4AF37] hover:text-[#b39023] px-2 py-1">
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-6 border-t border-gray-100 pt-5">
                 <div className="flex items-center justify-between">
                   <button
+                    type="button"
+                    aria-expanded={showTypeFilter}
                     onClick={() => setShowTypeFilter(!showTypeFilter)}
                     className="flex items-center justify-between w-full text-left font-semibold group"
                   >
@@ -1097,7 +1005,7 @@ const AllRooms = () => {
                   {/* Reset filter button if any destination is active */}
                   {selectedTypes.length > 0 && (
                     <button
-                      onClick={clearFilters}
+                      onClick={clearDestination}
                       className="mt-3.5 w-full py-2 text-xs font-semibold text-[#D4AF37] hover:text-[#b39023] border border-dashed border-[#D4AF37]/40 hover:border-[#D4AF37] rounded-xl bg-amber-50/30 transition-colors"
                     >
                       Clear Destination Filter ({selectedTypes.length})
@@ -1105,14 +1013,115 @@ const AllRooms = () => {
                   )}
                 </div>
               </div>
+
+              {/* Price Filter */}
+              <div className="mt-6 border-t border-gray-100 pt-5">
+                <h2 className="text-base sm:text-lg text-gray-900 font-bold mb-3">Price</h2>
+                <p className="text-xs sm:text-sm text-gray-600 mb-2">
+                  {priceRange[1] == null || priceRange[1] >= maxPriceCeil ? "Any price" : `Up to ₹${Number(priceRange[1]).toLocaleString("en-IN")}`}
+                </p>
+                <input
+                  type="range"
+                  min="0"
+                  max={maxPriceCeil}
+                  step="5000"
+                  value={Math.min(priceRange[1] == null ? maxPriceCeil : priceRange[1], maxPriceCeil)}
+                  onChange={(e) => setPriceRange([0, Number(e.target.value)])}
+                  aria-label="Maximum price per night"
+                  className="slider w-full accent-[#D4AF37]"
+                />
+                <div className="flex justify-between text-[11px] text-gray-400 mt-1">
+                  <span>₹0</span>
+                  <span>₹{maxPriceCeil.toLocaleString("en-IN")}</span>
+                </div>
+              </div>
+
+              {/* Bedrooms Filter */}
+              <div className="mt-6 border-t border-gray-100 pt-5">
+                <h2 className="text-base sm:text-lg text-gray-900 font-bold mb-3">Bedrooms</h2>
+                <select
+                  value={selectedBedrooms}
+                  onChange={(e) => setSelectedBedrooms(e.target.value)}
+                  aria-label="Bedrooms"
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50/50 px-3.5 py-2.5 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37] focus:border-transparent"
+                >
+                  <option value="Any">Any</option>
+                  {Array.from({ length: maxBedrooms }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={String(n)}>{n}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Amenities Filter (derived from live villa data) */}
+              {allAmenities.length > 0 && (
+                <div className="mt-6 border-t border-gray-100 pt-5">
+                  <h2 className="text-base sm:text-lg text-gray-900 font-bold mb-3">Amenities</h2>
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {allAmenities.map((amenity) => (
+                      <label key={amenity} className="flex items-center gap-2.5 cursor-pointer text-sm text-gray-700 hover:text-gray-900">
+                        <input
+                          type="checkbox"
+                          checked={selectedAmenities.includes(amenity)}
+                          onChange={() => handleAmenityChange(amenity)}
+                          className="w-4 h-4 rounded border-gray-300 text-[#D4AF37] focus:ring-[#D4AF37]"
+                        />
+                        <span>{amenity}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
           {/* Villa Grid - Fully Responsive & Clean Modern Cards */}
           <div className="flex-1 w-full min-w-0">
+            {/* Results toolbar: count + sort */}
+            <div id="villa-results-top" className="flex flex-wrap items-center justify-between gap-3 mb-4 scroll-mt-28">
+              <p className="text-sm text-gray-600" aria-live="polite">
+                {filteredVillas.length} {filteredVillas.length === 1 ? "villa" : "villas"} found
+                {filteredVillas.length > 0 && (searchTerm || selectedTypes.length > 0 || selectedAmenities.length > 0 || selectedBedrooms !== "Any" || (priceRange[1] != null && priceRange[1] < maxPriceCeil)) && (
+                  <>
+                    {" · "}
+                    <button type="button" onClick={clearFilters} className="font-semibold text-[#D4AF37] hover:text-[#b39023] underline underline-offset-2">
+                      Clear all filters
+                    </button>
+                  </>
+                )}
+              </p>
+              <label className="flex items-center gap-2 text-sm text-gray-700 font-medium">
+                Sort by
+                <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort villas" className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]">
+                  <option>Featured</option>
+                  <option>Recently Added</option>
+                  <option>Price: Low to High</option>
+                  <option>Price: High to Low</option>
+                  <option>Rating</option>
+                </select>
+              </label>
+            </div>
+
+            {/* Active Hero-search context (dates / guests) or a notice about it */}
+            {(validCheckIn || guestsFilter !== null || guestsInvalid || searchNotice || availabilityFailed) && (
+              <div className={`mb-5 rounded-xl border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-3 ${availabilityFailed || searchNotice || guestsInvalid ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-amber-50/60 border-[#D4AF37]/30 text-gray-700"}`} role="status">
+                <span>
+                  {searchNotice
+                    ? searchNotice
+                    : guestsInvalid
+                      ? "Those guest details look invalid — showing all villas instead."
+                      : availabilityFailed
+                        ? `We couldn't verify availability for ${formatChipDate(validCheckIn)} → ${formatChipDate(validCheckOut)} — showing all villas.`
+                        : `Showing ${[validCheckIn ? `villas available for ${formatChipDate(validCheckIn)} → ${formatChipDate(validCheckOut)}` : null, guestsFilter !== null ? `${guestsFilter} guests` : null].filter(Boolean).join(" · ")}`}
+                </span>
+                <button type="button" onClick={clearSearchParams} className="font-semibold text-[#D4AF37] hover:text-[#b39023] underline underline-offset-2">
+                  Clear search
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-5 sm:gap-6 lg:gap-8">
               {filteredVillas &&
-                filteredVillas.map((villa, idx) => {
+                pagedVillas.map((villa, idx) => {
                   const images = villa.images || []
                   const currentImageIndex = cardImageIndexes[villa.id] || 0
 
@@ -1136,23 +1145,27 @@ const AllRooms = () => {
                     <div
                       key={villa.id || villa._id}
                       className="bg-white rounded-2xl border border-gray-200 hover:border-[#D4AF37]
-                      transition-all duration-300 cursor-pointer w-full overflow-hidden group flex flex-col justify-between"
+                      transition-all duration-300 cursor-pointer w-full overflow-hidden group flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
                       onClick={(e) => handleViewVilla(e, villa)}
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return
+                        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleViewVilla(e, villa, true) }
+                      }}
                     >
                       {/* Image Preview Container */}
                       <div className="relative aspect-[16/10] w-full overflow-hidden bg-gray-100">
                         {images.length > 0 ? (
                           <img
-                            src={images[currentImageIndex] || "/placeholder.svg"}
+                            src={storageThumbUrl(images[currentImageIndex]) || "/placeholder.svg"}
                             alt={`${villa.name} ${currentImageIndex + 1}`}
+                            loading="lazy"
+                            decoding="async"
                             className="object-cover h-full w-full group-hover:scale-105 transition-transform duration-500 ease-out"
                             onError={(e) => {
-                              const fallbackImages = getFallbackImages(villa.name)
-                              if (fallbackImages && fallbackImages.length > 0) {
-                                e.target.src = fallbackImages[0]
-                              } else {
-                                e.target.src = "/placeholder.svg"
-                              }
+                              if (e.target.dataset.fbk) return
+                              e.target.dataset.fbk = "1"
+                              e.target.src = "/placeholder.svg"
                             }}
                           />
                         ) : (
@@ -1160,6 +1173,17 @@ const AllRooms = () => {
                             No Image Available
                           </div>
                         )}
+
+                        {/* Favorite toggle */}
+                        <button
+                          type="button"
+                          onClick={(e) => toggleFavorite(e, villa)}
+                          aria-label={favorites.has(String(villa.id)) ? `Remove ${villa.name} from favorites` : `Save ${villa.name} to favorites`}
+                          aria-pressed={favorites.has(String(villa.id))}
+                          className="absolute left-3 top-3 z-10 rounded-full bg-black/40 backdrop-blur-sm p-2 text-white hover:bg-black/70 active:scale-95 transition-all"
+                        >
+                          <Heart className={`h-4 w-4 sm:h-5 sm:w-5 ${favorites.has(String(villa.id)) ? "fill-red-500 text-red-500" : ""}`} />
+                        </button>
 
                         {/* Navigation Arrows */}
                         {images.length > 1 && (
@@ -1199,7 +1223,8 @@ const AllRooms = () => {
                               <h3 className="font-bold text-base sm:text-lg lg:text-xl text-gray-900 group-hover:text-[#D4AF37] transition-colors truncate">
                                 {villa.name}
                               </h3>
-                              <p className="text-gray-500 text-xs sm:text-sm mt-0.5 flex items-center gap-1 truncate">
+                              {villa.location && (
+                                <p className="text-gray-500 text-xs sm:text-sm mt-0.5 flex items-center gap-1 truncate">
                                 <svg
                                   className="w-3.5 h-3.5 text-[#D4AF37] flex-shrink-0"
                                   fill="none"
@@ -1221,18 +1246,32 @@ const AllRooms = () => {
                                 </svg>
                                 <span>{villa.location}</span>
                               </p>
+                              )}
                             </div>
                             <div className="text-right flex-shrink-0">
-                              <div className="text-base sm:text-lg lg:text-xl font-bold text-[#D4AF37]">
-                                ₹{villa.price.toLocaleString()}
-                              </div>
-                              <div className="text-[11px] sm:text-xs text-gray-500">per night</div>
+                              {!(Number(villa.price) > 0) ? (
+                                <div className="text-xs sm:text-sm font-semibold text-gray-500">Price on request</div>
+                              ) : offerPriceFor(villa) > 0 && offerPriceFor(villa) < Number(villa.price) ? (
+                                <>
+                                  <div className="text-xs sm:text-sm text-gray-400 line-through">₹{Number(villa.price).toLocaleString("en-IN")}</div>
+                                  <div className="text-base sm:text-lg lg:text-xl font-bold text-green-600">
+                                    ₹{offerPriceFor(villa).toLocaleString("en-IN")}
+                                  </div>
+                                  <div className="text-[10px] sm:text-[11px] font-semibold text-green-600 bg-green-50 border border-green-200 rounded px-1 inline-block">Offer Price</div>
+                                </>
+                              ) : (
+                                <div className="text-base sm:text-lg lg:text-xl font-bold text-[#D4AF37]">
+                                  ₹{Number(villa.price).toLocaleString("en-IN")}
+                                </div>
+                              )}
+                              {Number(villa.price) > 0 && <div className="text-[11px] sm:text-xs text-gray-500">per night</div>}
                             </div>
                           </div>
 
                           {/* Guests & Bedrooms Badges */}
                           <div className="flex flex-wrap gap-1.5 sm:gap-2 mt-3">
-                            <span className="flex items-center bg-amber-50/80 text-amber-900 border border-amber-200/60 px-2.5 py-1 rounded-lg text-xs font-medium">
+                            {villa.guests > 0 && (
+                              <span className="flex items-center bg-amber-50/80 text-amber-900 border border-amber-200/60 px-2.5 py-1 rounded-lg text-xs font-medium">
                               <svg
                                 className="w-3.5 h-3.5 mr-1 text-[#D4AF37]"
                                 fill="none"
@@ -1248,7 +1287,9 @@ const AllRooms = () => {
                               </svg>
                               {villa.guests} Guests
                             </span>
-                            <span className="flex items-center bg-amber-50/80 text-amber-900 border border-amber-200/60 px-2.5 py-1 rounded-lg text-xs font-medium">
+                            )}
+                            {villa.bedrooms > 0 && (
+                              <span className="flex items-center bg-amber-50/80 text-amber-900 border border-amber-200/60 px-2.5 py-1 rounded-lg text-xs font-medium">
                               <svg
                                 className="w-3.5 h-3.5 mr-1 text-[#D4AF37]"
                                 fill="none"
@@ -1264,17 +1305,20 @@ const AllRooms = () => {
                               </svg>
                               {villa.bedrooms} Bedrooms
                             </span>
+                            )}
                           </div>
                         </div>
 
                         {/* Card Footer: Rating + View Details */}
                         <div className="flex items-center justify-between pt-3 border-t border-gray-100">
-                          <div className="flex items-center gap-1">
+                          {villa.rating > 0 && (
+<div className="flex items-center gap-1">
                             <svg className="w-4 h-4 text-yellow-500 fill-current" viewBox="0 0 20 20">
                               <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
                             </svg>
                             <span className="text-xs sm:text-sm font-semibold text-gray-800">{villa.rating}</span>
                           </div>
+                            )}
 
                           <button
                             type="button"
@@ -1300,8 +1344,40 @@ const AllRooms = () => {
                 })}
             </div>
 
-            {/* Empty state when no villas match */}
-            {filteredVillas && filteredVillas.length === 0 && (
+            {/* Pagination */}
+            {totalPages > 1 && filteredVillas.length > 0 && (
+              <nav className="flex flex-wrap items-center justify-center gap-2 mt-8" aria-label="Villa list pages">
+                <button type="button" disabled={page <= 1} onClick={() => goToPage(page - 1)} className="px-4 py-2 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:border-[#D4AF37] hover:text-[#D4AF37] disabled:opacity-40 disabled:pointer-events-none transition-colors">
+                  Previous
+                </button>
+                {pageItems.map((item, i) =>
+                  item === "…" ? (
+                    <span key={`ellipsis-${i}`} className="px-1 text-gray-400">…</span>
+                  ) : (
+                    <button key={item} type="button" onClick={() => goToPage(item)} aria-current={item === page ? "page" : undefined} className={`min-w-[2.5rem] px-3 py-2 rounded-xl border text-sm font-semibold transition-colors ${item === page ? "bg-[#D4AF37] border-[#D4AF37] text-white" : "border-gray-200 text-gray-700 hover:border-[#D4AF37] hover:text-[#D4AF37]"}`}>
+                      {item}
+                    </button>
+                  ),
+                )}
+                <button type="button" disabled={page >= totalPages} onClick={() => goToPage(page + 1)} className="px-4 py-2 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:border-[#D4AF37] hover:text-[#D4AF37] disabled:opacity-40 disabled:pointer-events-none transition-colors">
+                  Next
+                </button>
+              </nav>
+            )}
+
+            {/* Empty state: the catalogue itself is empty */}
+            {!loading && villas.length === 0 && !error && (
+              <div className="text-center py-12 px-4 rounded-2xl border border-gray-200 bg-white">
+                <p className="text-gray-800 font-semibold text-base sm:text-lg mb-1">No villas available right now.</p>
+                <p className="text-gray-500 text-xs sm:text-sm mb-5">Please check back soon — new villas are added regularly.</p>
+                <button type="button" onClick={() => { fetchVillas(true); loadOffers(true); }} className="bg-[#D4AF37] text-white px-5 py-2.5 rounded-xl hover:bg-[#c5a028] transition-colors font-medium text-xs sm:text-sm">
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {/* Empty state when no villas match the active filters */}
+            {villas.length > 0 && filteredVillas.length === 0 && (
               <div className="text-center py-12 px-4 rounded-2xl border border-gray-200 bg-white">
                 <div className="mb-4 text-gray-400">
                   <svg className="w-12 h-12 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1309,7 +1385,7 @@ const AllRooms = () => {
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       strokeWidth={1.5}
-                      d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"
+                      d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 01-1 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"
                     />
                   </svg>
                 </div>

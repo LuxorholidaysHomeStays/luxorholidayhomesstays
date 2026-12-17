@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from "react"
+import React, { useState, useEffect, useCallback, useRef } from "react"
 import { API_BASE_URL } from "../config/api"
 import { useAuth } from "../context/AuthContext"
-import { useToast } from "../context/ToastContext"
+import { useServerRecovery } from "../context/ServerStatusContext"
 import { getVillaImage } from "../utils/villaImages"
+import { fetchAllPages } from "../utils/apiClient"
 import {
   HomeIcon,
   BuildingOfficeIcon,
@@ -59,6 +60,8 @@ const Dashboard = () => {
     recentBookings: [],
   });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [revenueStats, setRevenueStats] = useState({
     today: 0,
     last7Days: 0,
@@ -74,32 +77,37 @@ const Dashboard = () => {
   const [selectedTimeRange, setSelectedTimeRange] = useState('today');
   const [villaOccupancyRate, setVillaOccupancyRate] = useState({});
   const [bookingsByVilla, setBookingsByVilla] = useState({});
-  
-  const { authToken, user } = useAuth();
-  const { addToast } = useToast();
+  const inFlightRef = useRef(null);
+  const refreshingRef = useRef(false);
+  const mountedRef = useRef(true);
 
-  const fetchDashboardData = useCallback(async () => {
-    try {
-      const headers = {
-        Authorization: `Bearer ${authToken}`,
-        "Content-Type": "application/json",
-      };
+  const { authToken, user, refreshAuthStatus } = useAuth();
+  // Backend returns the email as `name` for some admin accounts. Showing the
+  // full address made the welcome banner wrap awkwardly on small screens.
+  const displayName = (user?.name || "Administrator").includes("@")
+    ? user.name.split("@")[0]
+    : user?.name || "Administrator";
 
-      const [villasResponse, bookingsResponse, usersResponse] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/villas`, { headers }),
-        fetch(`${API_BASE_URL}/api/admin/bookings`, { headers }),
-        fetch(`${API_BASE_URL}/api/admin/users`, { headers }),
-      ]);
-      for (const response of [villasResponse, bookingsResponse, usersResponse]) {
-        if (!response.ok) throw new Error(`Dashboard request failed (${response.status})`);
-      }
-      const [villasData, bookingsData, usersData] = await Promise.all([
-        villasResponse.json(), bookingsResponse.json(), usersResponse.json()
-      ]);
-      const villasList = Array.isArray(villasData) ? villasData : (villasData.villas || villasData.data || []);
-      const bookingsList = Array.isArray(bookingsData) ? bookingsData : (bookingsData.bookings || bookingsData.data || []);
-      const usersList = Array.isArray(usersData) ? usersData : (usersData.users || usersData.data || []);
-      const usersCount = usersList.length;
+  const fetchDashboardData = useCallback(async ({ force = false } = {}) => {
+    // React StrictMode runs mount effects twice in development; without this
+    // guard every page of every endpoint was fetched twice.
+    if (inFlightRef.current) {
+      if (!force) return inFlightRef.current;
+      await inFlightRef.current.catch(() => {});
+    }
+
+    const run = (async () => {
+      try {
+        // Fetch EVERY page: one default page (50 rows) silently undercounts
+        // revenue, status counts and user total once data grows past 50.
+        // /api/villas returns { success, villas: [...] } (no pagination) —
+        // fetchAllPages handles the key and stops after one page.
+        const [villasList, bookingsList, usersList] = await Promise.all([
+          fetchAllPages("/api/villas", "villas", authToken),
+          fetchAllPages("/api/admin/bookings", "bookings", authToken),
+          fetchAllPages("/api/admin/users", "users", authToken),
+        ]);
+        const usersCount = usersList.length;
 
       // Calculate date ranges
       const now = new Date();
@@ -129,7 +137,8 @@ const Dashboard = () => {
         confirmed: 0,
         completed: 0,
         cancelled: 0,
-        pending: 0
+        pending: 0,
+        expired: 0
       };
       
       // Initialize monthly bookings data
@@ -146,7 +155,11 @@ const Dashboard = () => {
       if (Array.isArray(bookingsList)) {
         bookingsList.forEach(booking => {
           const bookingDate = new Date(booking.bookingDate || booking.createdAt);
-          const amount = booking.totalAmount || 0;
+          // Revenue counts only confirmed/completed bookings — cancelled
+          // and pending amounts are not earned revenue.
+          const amount = (booking.status === "confirmed" || booking.status === "completed")
+            ? (booking.totalAmount || 0)
+            : 0;
           
           // Count booking statuses
           if (booking.status in bookingStatusCounts) {
@@ -165,12 +178,15 @@ const Dashboard = () => {
               villaBookingDays[booking.villaName] = 0;
             }
             
-            // Calculate days booked
-            if (booking.status !== 'cancelled') {
+            // Calculate days booked (confirmed/completed stays only, matching
+            // the revenue definition above — pending holds aren't occupancy)
+            if (booking.status === 'confirmed' || booking.status === 'completed') {
               const checkIn = new Date(booking.checkIn);
               const checkOut = new Date(booking.checkOut);
               const days = Math.ceil((checkOut - checkIn) / (1000 * 60 * 60 * 24));
-              villaBookingDays[booking.villaName] += days;
+              if (Number.isFinite(days) && days > 0) {
+                villaBookingDays[booking.villaName] += days;
+              }
             }
           }
           
@@ -180,8 +196,10 @@ const Dashboard = () => {
           }
           
           // Track monthly bookings
-          const monthName = months[bookingDate.getMonth()];
-          monthlyBookings[monthName]++;
+          if (!Number.isNaN(bookingDate.getTime())) {
+            const monthName = months[bookingDate.getMonth()];
+            monthlyBookings[monthName]++;
+          }
           
           // Add to total revenue
           totalRevenue += amount;
@@ -212,7 +230,7 @@ const Dashboard = () => {
           }
           
           // Last year
-          if (bookingDate >= lastYearStart && bookingDate <= lastYearEnd) {
+          if (bookingDate >= lastYearStart && bookingDate < thisYearStart) {
             lastYearRevenue += amount;
           }
         });
@@ -220,13 +238,15 @@ const Dashboard = () => {
 
       // Calculate occupancy rates (approx. based on days booked in the past year)
       const daysInYear = 365;
-      if (Array.isArray(villasData)) {
-        villasData.forEach(villa => {
+      if (Array.isArray(villasList)) {
+        villasList.forEach(villa => {
           const villaName = villa.name;
           const daysBooked = villaBookingDays[villaName] || 0;
           villaOccupancy[villaName] = Math.min(100, Math.round((daysBooked / daysInYear) * 100));
         });
       }
+
+      if (!mountedRef.current) return;
 
       setRevenueStats({
         today: todayRevenue,
@@ -245,27 +265,70 @@ const Dashboard = () => {
       setBookingsByVilla(villaBookingCounts);
 
       setStats({
-        totalVillas: Array.isArray(villasData) ? villasData.length : 0,
+        totalVillas: Array.isArray(villasList) ? villasList.length : 0,
         totalBookings: Array.isArray(bookingsList) ? bookingsList.length : 0,
         totalUsers: usersCount,
         totalRevenue,
-        recentBookings: Array.isArray(bookingsList) 
-          ? bookingsList
-              .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-              .slice(0, 5) 
+        recentBookings: Array.isArray(bookingsList)
+          ? [...bookingsList]
+              .sort((a, b) => {
+                const aTime = new Date(a.createdAt).getTime() || 0;
+                const bTime = new Date(b.createdAt).getTime() || 0;
+                return bTime - aTime;
+              })
+              .slice(0, 5)
           : [],
       });
-    } catch (error) {
-      console.error("Error fetching dashboard data:", error);
-      addToast("Failed to load dashboard data", "error");
-    } finally {
-      setLoading(false);
-    }
-  }, [authToken, addToast, user]);
+      setLoadError(false);
+      } catch (error) {
+        // A 401/403 from the paginated helpers means the session expired or
+        // lost admin access mid-visit: re-check the profile so the guard can
+        // clear the session and redirect cleanly instead of showing an error.
+        if (error?.status === 401 || error?.status === 403 || /^Request failed \((401|403)\)$/.test(error?.message || "")) {
+          await refreshAuthStatus();
+          if (localStorage.getItem("authToken")) {
+            if (mountedRef.current) setLoadError(true);
+          }
+          return;
+        }
+        console.error("Error fetching dashboard data:", error);
+        // Inline banner + Retry below — silently rendering zeros would pass a
+        // failed load off as real empty data.
+        if (mountedRef.current) setLoadError(true);
+      } finally {
+        if (mountedRef.current) setLoading(false);
+        if (inFlightRef.current === run) inFlightRef.current = null;
+      }
+    })();
+
+    inFlightRef.current = run;
+    return run;
+  }, [authToken, refreshAuthStatus]);
 
   useEffect(() => {
+    mountedRef.current = true;
     fetchDashboardData();
+    return () => {
+      mountedRef.current = false;
+    };
   }, [fetchDashboardData]);
+
+  // Server came back after an outage: reload without a manual refresh.
+  useServerRecovery(() => {
+    fetchDashboardData({ force: true });
+  });
+
+  const handleRefresh = async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    setRefreshing(true);
+    try {
+      await fetchDashboardData({ force: true });
+    } finally {
+      refreshingRef.current = false;
+      if (mountedRef.current) setRefreshing(false);
+    }
+  };
 
   const getStatusBadge = (status) => {
     switch (status) {
@@ -275,6 +338,8 @@ const Dashboard = () => {
         return "bg-red-100 text-red-800";
       case "completed":
         return "bg-blue-100 text-blue-800";
+      case "expired":
+        return "bg-gray-100 text-gray-700";
       default:
         return "bg-yellow-100 text-yellow-800";
     }
@@ -288,41 +353,56 @@ const Dashboard = () => {
         return <XCircleIcon className="h-5 w-5 text-red-500" />;
       case "completed":
         return <CheckCircleIcon className="h-5 w-5 text-blue-500" />;
+      case "expired":
+        return <ClockIcon className="h-5 w-5 text-gray-400" />;
       default:
         return <ClockIcon className="h-5 w-5 text-yellow-500" />;
     }
   };
 
   const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
+    const d = new Date(dateString);
+    if (Number.isNaN(d.getTime())) return "—";
+    return d.toLocaleDateString("en-US", {
       year: "numeric",
       month: "short",
       day: "numeric",
     });
   };
 
+  const formatDateTime = (dateString) => {
+    if (!dateString) return "—";
+    const d = new Date(dateString);
+    if (Number.isNaN(d.getTime())) return "—";
+    const time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase();
+    return `${formatDate(dateString)} · ${time}`;
+  };
+
   // Prepare data for pie chart
   const bookingStatusData = {
-    labels: ['Confirmed', 'Completed', 'Cancelled', 'Pending'],
+    labels: ['Confirmed', 'Completed', 'Cancelled', 'Pending', 'Expired'],
     datasets: [
       {
         data: [
           bookingsByStatus.confirmed || 0,
-          bookingsByStatus.completed || 0, 
-          bookingsByStatus.cancelled || 0, 
-          bookingsByStatus.pending || 0
+          bookingsByStatus.completed || 0,
+          bookingsByStatus.cancelled || 0,
+          bookingsByStatus.pending || 0,
+          bookingsByStatus.expired || 0
         ],
         backgroundColor: [
           'rgba(34, 197, 94, 0.7)',
           'rgba(59, 130, 246, 0.7)',
           'rgba(239, 68, 68, 0.7)',
-          'rgba(245, 158, 11, 0.7)'
+          'rgba(245, 158, 11, 0.7)',
+          'rgba(107, 114, 128, 0.7)'
         ],
         borderColor: [
           'rgba(34, 197, 94, 1)',
           'rgba(59, 130, 246, 1)',
           'rgba(239, 68, 68, 1)',
-          'rgba(245, 158, 11, 1)'
+          'rgba(245, 158, 11, 1)',
+          'rgba(107, 114, 128, 1)'
         ],
         borderWidth: 1,
       },
@@ -354,13 +434,16 @@ const Dashboard = () => {
     ],
   };
 
-  // Prepare data for villa revenue bar chart
+  // Prepare data for villa revenue bar chart (highest earners first)
+  const topVillasByRevenue = Object.entries(revenueByVilla)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5);
   const villaRevenueData = {
-    labels: Object.keys(revenueByVilla).slice(0, 5),
+    labels: topVillasByRevenue.map(([name]) => name),
     datasets: [
       {
         label: 'Revenue',
-        data: Object.values(revenueByVilla).slice(0, 5),
+        data: topVillasByRevenue.map(([, amount]) => amount),
         backgroundColor: 'rgba(245, 158, 11, 0.7)',
         borderColor: 'rgba(245, 158, 11, 1)',
         borderWidth: 1,
@@ -440,8 +523,9 @@ const Dashboard = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div role="status" aria-live="polite" className="min-h-[50vh] flex flex-col gap-3 items-center justify-center">
         <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-blue-600"></div>
+        <span className="sr-only">Loading dashboard…</span>
       </div>
     );
   }
@@ -451,22 +535,40 @@ const Dashboard = () => {
      
       <div className="space-y-8">
      
-        <div className="bg-gradient-to-r from-amber-500 to-amber-600 rounded-lg shadow-lg p-6">
-          <div className="flex justify-between items-center">
-            <div>
-              <h2 className="text-2xl font-bold text-white">Welcome, {user?.name || "Administrator"}</h2>
-              <p className="text-amber-100">Dashboard Overview</p>
+        <div className="bg-gradient-to-r from-amber-500 to-amber-600 rounded-lg shadow-lg p-4 sm:p-6">
+          <div className="flex flex-wrap gap-3 justify-between items-start sm:items-center">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base sm:text-2xl font-bold text-white break-words leading-snug">Welcome, {displayName}</h2>
+              <p className="text-xs sm:text-base text-amber-100">Dashboard Overview</p>
             </div>
-            <div className="flex space-x-3">
-              <button 
-                onClick={fetchDashboardData}
-                className="bg-white text-amber-600 px-4 py-2 rounded-md border border-amber-400 hover:bg-amber-50 transition-colors"
+            <div className="flex shrink-0">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing || loading}
+                className="bg-white text-amber-600 px-4 py-2 rounded-md border border-amber-400 hover:bg-amber-50 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Refresh Dashboard
+                {refreshing ? "Refreshing…" : "Refresh Dashboard"}
               </button>
             </div>
           </div>
         </div>
+
+        {loadError && (
+          <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-4 flex flex-wrap items-center gap-3">
+            <p className="text-sm text-red-700 flex-1 min-w-[200px]">
+              Dashboard data couldn&apos;t be loaded. The figures below may be outdated — check your connection and try again.
+            </p>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="bg-red-600 text-white px-4 py-2 rounded-md text-sm hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {refreshing ? "Retrying…" : "Retry"}
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           <div className="bg-gradient-to-br from-blue-50 to-blue-100 p-6 rounded-xl shadow-md border border-blue-200">
@@ -533,8 +635,9 @@ const Dashboard = () => {
             </div>
             
             <div className="mt-4">
-              <select 
-                value={selectedTimeRange} 
+              <select
+                aria-label="Revenue time range"
+                value={selectedTimeRange}
                 onChange={(e) => setSelectedTimeRange(e.target.value)}
                 className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm text-amber-800"
               >
@@ -560,6 +663,8 @@ const Dashboard = () => {
             <div className="p-4 h-80">
               <ErrorBoundary title="Villa Booking Distribution Chart">
                 <Pie 
+                  role="img"
+                  aria-label="Villa Booking Distribution pie chart"
                   data={{
                     labels: Object.keys(bookingsByVilla),
                     datasets: [
@@ -617,6 +722,8 @@ const Dashboard = () => {
             <div className="p-4 h-80">
               <ErrorBoundary title="Top Villas Revenue Chart">
                 <Bar 
+                  role="img"
+                  aria-label="Top villas by revenue bar chart"
                   data={villaRevenueData} 
                   options={{
                     ...chartOptions,
@@ -655,6 +762,8 @@ const Dashboard = () => {
             <div className="p-4 h-80">
               <ErrorBoundary title="Monthly Booking Trends Chart">
                 <Line 
+                  role="img"
+                  aria-label="Monthly booking trends line chart"
                   data={bookingTrendData}
                   options={{
                     ...chartOptions,
@@ -680,7 +789,8 @@ const Dashboard = () => {
               <h2 className="text-lg font-semibold text-gray-800">Recent Bookings</h2>
             </div>
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200">
+              <p className="sm:hidden px-4 py-2 text-xs text-gray-400 whitespace-nowrap">Swipe the table sideways to see all columns →</p>
+              <table className="min-w-[680px] w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50">
                   <tr>
                     <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
@@ -706,10 +816,11 @@ const Dashboard = () => {
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center">
                           <div className="flex-shrink-0 h-16 w-16">
-                            <img 
+                            <img
                               className="h-16 w-16 rounded-md object-cover"
-                              src={getVillaImage(booking.villaName)} 
+                              src={getVillaImage(booking.villaName)}
                               alt={booking.villaName}
+                              loading="lazy"
                             />
                           </div>
                           <div className="ml-4">
@@ -724,8 +835,12 @@ const Dashboard = () => {
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm text-gray-900">{formatDate(booking.checkIn)} - {formatDate(booking.checkOut)}</div>
                         <div className="text-sm text-gray-500">
-                          {Math.ceil((new Date(booking.checkOut) - new Date(booking.checkIn)) / (1000 * 60 * 60 * 24))} days
+                          {(() => {
+                            const nights = Math.ceil((new Date(booking.checkOut) - new Date(booking.checkIn)) / (1000 * 60 * 60 * 24));
+                            return Number.isFinite(nights) && nights >= 0 ? `${nights} night${nights === 1 ? "" : "s"}` : "—";
+                          })()}
                         </div>
+                        <div className="text-xs text-gray-400">Booking Date: {formatDateTime(booking.createdAt)}</div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                         ₹{booking.totalAmount?.toLocaleString() || 0}

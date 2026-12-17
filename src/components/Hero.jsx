@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useCallback } from "react"
+import { friendlyErrorMessage, fetchVillasCached } from "../utils/apiClient"
+import { useServerRecovery } from "../context/ServerStatusContext"
 import { createPortal } from "react-dom"
 import { motion, AnimatePresence } from "framer-motion"
 import { FaCalendarAlt, FaUsers, FaMapMarkerAlt, FaUtensils, FaWifi, FaSwimmingPool, FaStar } from "react-icons/fa"
@@ -34,6 +36,7 @@ const BookingFormSection = ({
   amenities,
   datePickerWrapperStyles,
   isMobile,
+  priceInfo,
   isDesktop = false
 }) => {
   return (
@@ -79,27 +82,29 @@ const BookingFormSection = ({
           </div>
         </div>
 
-        {/* Price Display */}
-        <div 
-          className="rounded-2xl p-4 mb-5 border border-white/15 backdrop-blur-[2px]"
-          style={{ background: "rgba(0, 0, 0, 0.18)" }}
-        >
-          <div className="text-center">
-            <div className="text-sm text-[#D4AF37]/80 mb-1">Starting from</div>
-            <div className="text-xl font-bold text-white">
-              ₹15,000
-              <span className="text-base font-normal text-[#D4AF37]/80 ml-1">/ night</span>
-            </div>
-            <div className="flex justify-center gap-2 mt-1 text-xs">
-              <div className="text-[#D4AF37]/70">
-                Weekdays: <span className="font-semibold text-[#D4AF37]">₹15,000</span>
+        {/* Price Display — derived from live villa prices (hidden until loaded) */}
+        {priceInfo && (
+          <div
+            className="rounded-2xl p-4 mb-5 border border-white/15 backdrop-blur-[2px]"
+            style={{ background: "rgba(0, 0, 0, 0.18)" }}
+          >
+            <div className="text-center">
+              <div className="text-sm text-[#D4AF37]/80 mb-1">Starting from</div>
+              <div className="text-xl font-bold text-white">
+                ₹{priceInfo.weekdayMin.toLocaleString("en-IN")}
+                <span className="text-base font-normal text-[#D4AF37]/80 ml-1">/ night</span>
               </div>
-              <div className="text-[#D4AF37]/70">
-                Weekends: <span className="font-semibold text-[#D4AF37]">₹25,000</span>
+              <div className="flex justify-center gap-2 mt-1 text-xs">
+                <div className="text-[#D4AF37]/70">
+                  Weekdays: <span className="font-semibold text-[#D4AF37]">₹{priceInfo.weekdayMin.toLocaleString("en-IN")}</span>
+                </div>
+                <div className="text-[#D4AF37]/70">
+                  Weekends: <span className="font-semibold text-[#D4AF37]">₹{priceInfo.weekendMin.toLocaleString("en-IN")}</span>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
         <form onSubmit={handleSearch} className="space-y-4 hero-form">
           {/* Date Selection */}
@@ -181,13 +186,14 @@ const BookingFormSection = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* Guests */}
             <div>
-              <label className="block text-[#D4AF37] text-sm font-medium mb-1">
+              <label htmlFor="hero-guests-button" className="block text-[#D4AF37] text-sm font-medium mb-1">
                 <Users className="inline h-4 w-4 mr-2 text-[#D4AF37]" /> Guests
               </label>
               <Popover className="relative">
                 {({ open }) => (
                   <>
-                    <Popover.Button 
+                    <Popover.Button
+                      id="hero-guests-button"
                       className="w-full flex justify-between items-center border border-white/20 text-white rounded-lg px-3 py-2.5 focus:ring-2 focus:ring-[#D4AF37] focus:border-transparent hero-gold-focus"
                       style={{ background: "rgba(0, 0, 0, 0.22)" }}
                     >
@@ -206,6 +212,7 @@ const BookingFormSection = ({
                             <button
                               type="button"
                               className="p-1 rounded-full border border-[#D4AF37]/30 text-[#D4AF37] hover:bg-[#D4AF37]/10 disabled:opacity-50"
+                              aria-label="Decrease adults"
                               onClick={() => setAdults(Math.max(1, adults - 1))}
                               disabled={adults <= 1}
                             >
@@ -215,7 +222,9 @@ const BookingFormSection = ({
                             <button
                               type="button"
                               className="p-1 rounded-full border border-[#D4AF37]/30 text-[#D4AF37] hover:bg-[#D4AF37]/10"
-                              onClick={() => setAdults(adults + 1)}
+                              aria-label="Increase adults"
+                              onClick={() => setAdults(Math.min(20, adults + 1))}
+                              disabled={adults >= 20}
                             >
                               <Plus className="h-4 w-4" />
                             </button>
@@ -231,6 +240,7 @@ const BookingFormSection = ({
                             <button
                               type="button"
                               className="p-1 rounded-full border border-[#D4AF37]/30 text-[#D4AF37] hover:bg-[#D4AF37]/10 disabled:opacity-50"
+                              aria-label="Decrease children"
                               onClick={() => setChildren(Math.max(0, children - 1))}
                               disabled={children <= 0}
                             >
@@ -240,7 +250,9 @@ const BookingFormSection = ({
                             <button
                               type="button"
                               className="p-1 rounded-full border border-[#D4AF37]/30 text-[#D4AF37] hover:bg-[#D4AF37]/10"
-                              onClick={() => setChildren(children + 1)}
+                              aria-label="Increase children"
+                              onClick={() => setChildren(Math.min(20, children + 1))}
+                              disabled={children >= 20}
                             >
                               <Plus className="h-4 w-4" />
                             </button>
@@ -256,6 +268,7 @@ const BookingFormSection = ({
                             <button
                               type="button"
                               className="p-1 rounded-full border border-[#D4AF37]/30 text-[#D4AF37] hover:bg-[#D4AF37]/10 disabled:opacity-50"
+                              aria-label="Decrease infants"
                               onClick={() => setInfants(Math.max(0, infants - 1))}
                               disabled={infants <= 0}
                             >
@@ -265,7 +278,9 @@ const BookingFormSection = ({
                             <button
                               type="button"
                               className="p-1 rounded-full border border-[#D4AF37]/30 text-[#D4AF37] hover:bg-[#D4AF37]/10"
-                              onClick={() => setInfants(infants + 1)}
+                              aria-label="Increase infants"
+                              onClick={() => setInfants(Math.min(10, infants + 1))}
+                              disabled={infants >= 10}
                             >
                               <Plus className="h-4 w-4" />
                             </button>
@@ -280,13 +295,14 @@ const BookingFormSection = ({
 
             {/* Location with Popover component (matching Guests style) */}
             <div>
-              <label htmlFor="destination" className="block text-[#D4AF37] text-sm font-medium mb-1">
+              <label htmlFor="hero-location-button" className="block text-[#D4AF37] text-sm font-medium mb-1">
                 <FaMapMarkerAlt className="inline mr-2 text-[#D4AF37]" /> Location
               </label>
               <Popover className="relative">
                 {({ open }) => (
                   <>
                     <Popover.Button 
+                      id="hero-location-button"
                       className="w-full flex justify-between items-center border border-white/20 text-white rounded-lg px-3 py-2.5 focus:ring-2 focus:ring-[#D4AF37] focus:border-transparent hero-gold-focus"
                       style={{ background: "rgba(0, 0, 0, 0.22)" }}
                     >
@@ -317,12 +333,14 @@ const BookingFormSection = ({
                 )}
               </Popover>
 
-              {/* Hidden input for form validation */}
+              {/* Hidden mirror of the popover selection. Destination is
+                  optional (empty means All Locations in handleSearch), so
+                  it must NOT be `required` — a required hidden control
+                  silently blocks submission with no visible message. */}
               <input
                 type="hidden"
                 id="destination"
                 value={searchParams.destination}
-                required
               />
             </div>
           </div>
@@ -443,15 +461,10 @@ const Hero = () => {
   const navigate = useNavigate()
   const videoRef = useRef(null)
   const formRef = useRef(null)
-  const locationDropdownRef = useRef(null)
 
   // Text animation
   const [displayText, setDisplayText] = useState("")
   const fullText = "Comfort"
-
-  // For 3D effect
-  const [tiltX, setTiltX] = useState(0)
-  const [tiltY, setTiltY] = useState(0)
 
   // Booking form state
   const [searchParams, setSearchParams] = useState({
@@ -463,15 +476,49 @@ const Hero = () => {
   })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
-  const [showTableReservation, setShowTableReservation] = useState(false)
   const [videoLoaded, setVideoLoaded] = useState(true) // Set to true to skip video loading
-  const [showLocationDropdown, setShowLocationDropdown] = useState(false)
-  const [loadingTimeout, setLoadingTimeout] = useState(false)
+  const [isVideoPlaying, setIsVideoPlaying] = useState(true)
 
   // Add local state for guests
   const [adults, setAdults] = useState(1)
   const [children, setChildren] = useState(0)
   const [infants, setInfants] = useState(0)
+
+  // "Starting from" prices and the location list are derived from live villa
+  // data — never hardcoded (a stale ₹1 test price must never be advertised,
+  // and cities with no villas must not be offered as destinations).
+  const [priceInfo, setPriceInfo] = useState(null)
+  const [heroLocations, setHeroLocations] = useState(["All Locations"])
+
+  const loadHeroData = useCallback(async (force = false) => {
+    try {
+      const data = await fetchVillasCached(force)
+      const list = Array.isArray(data) ? data : (data.villas || data.data || [])
+      const weekdayVals = []
+      const weekendVals = []
+      const cities = []
+      for (const v of list) {
+        const wd = Number(v.weekdayPrice || v.price) || 0
+        const we = Number(v.weekendPrice) || wd
+        if (wd > 0) weekdayVals.push(wd)
+        if (we > 0) weekendVals.push(we)
+        const city = (v.location || "").split(",").pop().trim()
+        if (city && !cities.some((c) => c.toLowerCase() === city.toLowerCase())) cities.push(city)
+      }
+      if (weekdayVals.length) {
+        setPriceInfo({ weekdayMin: Math.min(...weekdayVals), weekendMin: Math.min(...weekendVals) })
+      }
+      if (cities.length) setHeroLocations([...cities, "All Locations"])
+    } catch {
+      // Offline: price card stays hidden and locations stay at the safe
+      // default; server recovery below refetches automatically.
+    }
+  }, [])
+
+  useEffect(() => { loadHeroData() }, [loadHeroData])
+  const heroReloadRef = useRef(null)
+  useEffect(() => { heroReloadRef.current = () => loadHeroData(true) })
+  useServerRecovery(() => heroReloadRef.current?.())
 
   // DatePicker z-index management
   const [datePickerOpen, setDatePickerOpen] = useState(false)
@@ -531,18 +578,12 @@ const Hero = () => {
     // eslint-disable-next-line
   }, [adults, children, infants])
 
-  const handleInputChange = (e) => {
-    const { id, value } = e.target
-    setSearchParams((prev) => ({
-      ...prev,
-      [id]: Number.parseInt(value, 10),
-    }))
-  }
-
   const handleDateChange = (date, field) => {
+    // Format in LOCAL time — toISOString() is UTC and shifts IST picks back a day.
+    const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
     setSearchParams((prev) => ({
       ...prev,
-      [field]: date ? date.toISOString().split("T")[0] : "",
+      [field]: date ? fmt(date) : "",
     }))
   }
 
@@ -567,13 +608,22 @@ const Hero = () => {
   const handleSearch = async (e) => {
     e.preventDefault()
 
+    // Local-time formatting (toISOString is UTC and shifts IST picks a day back)
+    const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
     const dest = searchParams.destination || "All Locations"
-    const checkIn = searchParams.checkIn || new Date().toISOString().split("T")[0]
-    const tomorrow = new Date(Date.now() + 86400000).toISOString().split("T")[0]
-    const checkOut = searchParams.checkOut || tomorrow
+    const checkIn = searchParams.checkIn || fmt(new Date())
+    let checkOut = searchParams.checkOut
+    if (!checkOut) {
+      const base = new Date(`${checkIn}T00:00:00`)
+      base.setDate(base.getDate() + 1)
+      checkOut = fmt(base)
+    }
 
-    // Validate dates: checkOut must be after checkIn
-    if (new Date(checkIn) >= new Date(checkOut)) {
+    if (checkIn < fmt(new Date())) {
+      setError("Check-in date cannot be in the past.")
+      return
+    }
+    if (checkOut <= checkIn) {
       setError("Check-out date must be after check-in date.")
       return
     }
@@ -583,19 +633,19 @@ const Hero = () => {
       setError(null)
 
       if (dest === "All Locations" || dest === "All") {
-        navigate(`/?checkIn=${checkIn}&checkOut=${checkOut}&guests=${searchParams.adults + searchParams.children}`)
+        navigate(`/?checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}&guests=${searchParams.adults + searchParams.children}`)
       } else {
         const formattedDestination =
           dest.charAt(0).toUpperCase() +
           dest.slice(1).toLowerCase()
 
         navigate(
-          `/search-results?location=${formattedDestination}&checkIn=${checkIn}&checkOut=${checkOut}&adults=${searchParams.adults}&children=${searchParams.children}`
+          `/search-results?location=${encodeURIComponent(formattedDestination)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}&adults=${searchParams.adults}&children=${searchParams.children}`
         )
       }
     } catch (err) {
       console.error("Search error:", err)
-      setError(err.message || "Error searching for properties")
+      setError(friendlyErrorMessage(err, "Error searching for properties"))
     } finally {
       setLoading(false)
     }
@@ -604,7 +654,6 @@ const Hero = () => {
   // Handle video loaded event
   const handleVideoLoaded = () => {
     setVideoLoaded(true)
-    setLoadingTimeout(false)
     // Hide the HTML preloader when video is ready
     if (window.hideAppPreloader) {
       window.hideAppPreloader()
@@ -617,7 +666,6 @@ const Hero = () => {
 
     // Set a timeout to hide loading if video takes too long
     const loadingTimer = setTimeout(() => {
-      setLoadingTimeout(true)
       setVideoLoaded(true)
       // Force hide preloader even if video not loaded
       if (window.hideAppPreloader) {
@@ -632,7 +680,7 @@ const Hero = () => {
         videoRef.current.setAttribute('muted', '')
         videoRef.current.setAttribute('loop', '')
         videoRef.current.play().catch(err => {
-          console.log('Auto-play prevented:', err)
+          
           setVideoLoaded(true)
           if (window.hideAppPreloader) {
             window.hideAppPreloader()
@@ -659,7 +707,7 @@ const Hero = () => {
   ]
 
   // Available locations - Chennai, Pondicherry, and All Locations
-  const locations = ["Chennai", "Pondicherry", "All Locations"]
+  const locations = heroLocations
 
   // Calculate total nights between check-in and check-out
   const totalNights =
@@ -997,7 +1045,7 @@ const Hero = () => {
             onLoadedData={handleVideoLoaded}
             onCanPlay={handleVideoLoaded}
             onLoadedMetadata={handleVideoLoaded}
-            poster="/placeholder-luxury-villa.jpg"
+            poster="/eastcoastvilla/EC1.jpg"
           >
             <source src={backgroundVideo} type="video/mp4" />
             Your browser does not support the video tag.
@@ -1043,35 +1091,6 @@ const Hero = () => {
                 relaxation and pleasure.
               </motion.p>
 
-              {/* Mobile booking form will appear here on small screens */}
-              <div className="block lg:hidden w-full mb-10">
-                <BookingFormSection
-                  formRef={formRef}
-                  searchParams={searchParams}
-                  datePickerOpen={datePickerOpen}
-                  setDatePickerOpen={setDatePickerOpen}
-                  handleDateChange={handleDateChange}
-                  totalNights={totalNights}
-                  adults={adults}
-                  children={children}
-                  infants={infants}
-                  setAdults={setAdults}
-                  setChildren={setChildren}
-                  setInfants={setInfants}
-                  showLocationDropdown={showLocationDropdown}
-                  setShowLocationDropdown={setShowLocationDropdown}
-                  locationDropdownRef={locationDropdownRef}
-                  handleLocationSelect={handleLocationSelect}
-                  locations={locations}
-                  error={error}
-                  loading={loading}
-                  handleSearch={handleSearch}
-                  amenities={amenities}
-                  datePickerWrapperStyles={datePickerWrapperStyles}
-                  isMobile={isMobile}
-                />
-              </div>
-
               {/* Enhanced Feature Highlights */}
               <motion.div
                 className="mt-8 mb-6 space-y-5"
@@ -1085,15 +1104,16 @@ const Hero = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* Feature 1: Virtual Tour */}
                   <motion.div
-                    className="bg-black/30 backdrop-blur-sm border border-[#D4AF37]/20 rounded-2xl p-4 hover:border-[#D4AF37]/40 transition-all group cursor-pointer"
+                    className="bg-black/30 backdrop-blur-sm border border-[#D4AF37]/20 rounded-2xl p-4 hover:border-[#D4AF37]/40 transition-all group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
                     whileHover={{
                       scale: 1.02,
                       boxShadow: "0 0 15px rgba(212, 175, 55, 0.15)"
                     }}
-                    onClick={() => {
-                      // Virtual tour functionality can be added here
-                      console.log("Virtual tour clicked");
-                    }}
+                    onClick={() => navigate(`/photogallery/${encodeURIComponent("Amrith Palace")}`)}
+                    tabIndex={0}
+                    role="button"
+                    aria-label="View the Amrith Palace photo gallery"
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(`/photogallery/${encodeURIComponent("Amrith Palace")}`) } }}
                   >
                     <div className="flex items-center mb-3">
                       <div className="rounded-full bg-gradient-to-r from-[#D4AF37] to-[#BFA181] p-2 mr-3">
@@ -1115,7 +1135,7 @@ const Hero = () => {
 
                   {/* Feature 2: Premium Locations */}
                   <motion.div
-                    className="bg-black/30 backdrop-blur-sm border border-[#D4AF37]/20 rounded-2xl p-4 hover:border-[#D4AF37]/40 transition-all group cursor-pointer premium-location-button"
+                    className="bg-black/30 backdrop-blur-sm border border-[#D4AF37]/20 rounded-2xl p-4 hover:border-[#D4AF37]/40 transition-all group cursor-pointer premium-location-button focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
                     whileHover={{
                       scale: 1.02,
                       boxShadow: "0 0 15px rgba(212, 175, 55, 0.15)"
@@ -1129,6 +1149,17 @@ const Hero = () => {
                       });
                       setPremiumLocationsOpen(true);
                     }}
+                    tabIndex={0}
+                    role="button"
+                    aria-label="Open premium locations"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setModalClickPosition({ x: rect.width / 2, y: rect.height / 2 });
+                        setPremiumLocationsOpen(true);
+                      }
+                    }}
                   >
                     <div className="flex items-center mb-3">
                       <div className="rounded-full bg-gradient-to-r from-[#D4AF37] to-[#BFA181] p-2 mr-3">
@@ -1139,7 +1170,7 @@ const Hero = () => {
                       <h4 className="font-semibold text-white">Premium Locations</h4>
                     </div>
                     <div className="flex items-center justify-between ml-10">
-                      <p className="text-xs text-gray-300">Discover our exclusive villas in Chennai & Pondicherry</p>
+                      <p className="text-xs text-gray-300">Discover our exclusive villa locations</p>
                       <span className="text-[#D4AF37] group-hover:translate-x-1 transition-transform">
                         <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
@@ -1154,7 +1185,7 @@ const Hero = () => {
             </motion.div>
 
             {/* Right side - Booking Form - Only visible on desktop */}
-            <div className="hidden lg:block lg:w-1/2 order-2 lg:order-2">
+            <div className="w-full lg:w-1/2 order-2">
               <BookingFormSection
                 formRef={formRef}
                 searchParams={searchParams}
@@ -1168,9 +1199,6 @@ const Hero = () => {
                 setAdults={setAdults}
                 setChildren={setChildren}
                 setInfants={setInfants}
-                showLocationDropdown={showLocationDropdown}
-                setShowLocationDropdown={setShowLocationDropdown}
-                locationDropdownRef={locationDropdownRef}
                 handleLocationSelect={handleLocationSelect}
                 locations={locations}
                 error={error}
@@ -1179,7 +1207,8 @@ const Hero = () => {
                 amenities={amenities}
                 datePickerWrapperStyles={datePickerWrapperStyles}
                 isMobile={isMobile}
-                isDesktop={true}
+                priceInfo={priceInfo}
+                isDesktop={!isMobile}
               />
             </div>
           </div>
@@ -1187,10 +1216,9 @@ const Hero = () => {
       </div>
 
       <motion.div
-        className="absolute bottom-5 right-5 z-30 opacity-0 hover:opacity-100"
+        className="absolute bottom-5 right-5 z-30"
         initial={{ opacity: 0 }}
-        animate={{ opacity: 0 }}
-        whileHover={{ opacity: 1 }}
+        animate={{ opacity: 1 }}
         transition={{ duration: 0.3 }}
       >
         <motion.button
@@ -1203,11 +1231,18 @@ const Hero = () => {
           whileTap={{ scale: 0.95 }}
           onClick={() => {
             if (videoRef.current) {
-              videoRef.current.paused ? videoRef.current.play() : videoRef.current.pause();
+              if (videoRef.current.paused) {
+                videoRef.current.play();
+                setIsVideoPlaying(true);
+              } else {
+                videoRef.current.pause();
+                setIsVideoPlaying(false);
+              }
             }
           }}
+          aria-label={isVideoPlaying ? "Pause background video" : "Play background video"}
         >
-          {videoRef.current?.paused ? (
+          {!isVideoPlaying ? (
             <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />

@@ -1,17 +1,51 @@
 import { useState, useEffect, useRef, useCallback } from "react"
-import { ChevronLeft, ChevronRight, Home, Users, Maximize, MapPin, Star } from "lucide-react"
+import { ChevronLeft, ChevronRight, Home, Users, Maximize, MapPin, Star, Award, Trophy, Tag, Sparkles } from "lucide-react"
 import { useNavigate } from "react-router-dom"
 import { API_BASE_URL } from "../config/api"
-import { getDisplayVillaImage, formatCompactPrice, getAccurateVillaPrice, getBestMatchingVillaImages, createFallbackProperties } from "../utils/villaImageUtils"
+import { formatCompactPrice, getAccurateVillaPrice, getBestMatchingVillaImages, villaCoverImage, withCoverFirst } from "../utils/villaImageUtils"
+import { fetchVillasCached } from "../utils/apiClient"
+import { fetchAllActiveOffers, lowestOfferAmountForDate } from "../utils/offersApi"
+import { useServerRecovery } from "../context/ServerStatusContext"
 
 const VillaSwiper = () => {
   const navigate = useNavigate()
 
   // State management - Updated to match FeaturedDestination
   const [villas, setVillas] = useState([])
+
+  // Refetch automatically when the server recovers from an outage (no hard
+  // refresh needed); the loader refs always point at the latest closures.
+  const reloadRef = useRef(null);
+  const offersReloadRef = useRef(null);
+  useServerRecovery(() => {
+    reloadRef.current?.();
+    offersReloadRef.current?.();
+  });
+
+  const [activeOffers, setActiveOffers] = useState([])
+  useEffect(() => {
+    let cancelled = false
+    const loadOffers = (force = false) => {
+      fetchAllActiveOffers(force ? { force: true } : undefined).then((res) => {
+        if (!cancelled && res.success) setActiveOffers(res.offers || [])
+      })
+    }
+    offersReloadRef.current = () => loadOffers(true)
+    loadOffers()
+    return () => { cancelled = true }
+  }, [])
+
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [currentIndex, setCurrentIndex] = useState(0)
+  const swiperOfferPrice = (() => {
+    const current = villas[currentIndex]
+    if (!current?.roomType) return 0
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+    const offer = lowestOfferAmountForDate(activeOffers, current.roomType, today)
+    const base = Number(current.weekdayRaw) || 0
+    return offer > 0 && offer < base ? offer : 0
+  })()
   const [isAnimating, setIsAnimating] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
   const [windowWidth, setWindowWidth] = useState(typeof window !== "undefined" ? window.innerWidth : 1200)
@@ -24,29 +58,31 @@ const VillaSwiper = () => {
   const isDragging = useRef(false)
   const dragOffset = useRef(0)
   const swiperRef = useRef(null)
+  const autoplayPausedRef = useRef(false)
 
   // Fetch properties from backend
   useEffect(() => {
-    const fetchProperties = async () => {
+    const fetchProperties = async (force = false) => {
+      reloadRef.current = () => fetchProperties(true);
       setLoading(true)
       setError(null)
       try {
-        console.log("Fetching villas from:", `${API_BASE_URL}/api/villas`)
-        const res = await fetch(`${API_BASE_URL}/api/villas`)
-        if (!res.ok) throw new Error("Failed to load properties")
-        const data = await res.json()
-        console.log("API Response data:", data)
+        
+        const data = await fetchVillasCached(force)
+        
         const villaList = Array.isArray(data) ? data : (data.villas || data.data || [])
 
         if (villaList.length === 0) {
-          throw new Error("No properties returned")
+          setVillas([])
+          return
         }
 
         // Map backend data to carousel property format
         const processedProperties = villaList.map((villa, idx) => {
           const localImages = getBestMatchingVillaImages(villa.name || "")
           const backendImages = Array.isArray(villa.images) ? villa.images.filter(Boolean) : []
-          const images = (localImages && localImages.length > 0) ? localImages : (backendImages.length > 0 ? backendImages : [])
+          // Backend/Supabase images first (cover = order 1); local collections only as fallback.
+          const images = backendImages.length > 0 ? withCoverFirst(backendImages, villa.mainImage) : (localImages || [])
 
           // Get accurate pricing using our helper function
           const accuratePricing = getAccurateVillaPrice(villa);
@@ -63,32 +99,32 @@ const VillaSwiper = () => {
             images: images.slice(0, 5), // First 5 images for carousel
             allImages: images, // All images for detail view
             pricePerNight: accuratePricing.weekday ? accuratePricing.weekday.toLocaleString() : "Contact for Price",
+            weekdayRaw: accuratePricing.weekday || 0,
+            weekendRaw: accuratePricing.weekend || 0,
             pricing: {
               weekday: accuratePricing.weekday ? accuratePricing.weekday.toLocaleString() : "N/A",
               weekend: accuratePricing.weekend ? accuratePricing.weekend.toLocaleString() : "N/A",
-              holiday: accuratePricing.weekend ? Math.round(accuratePricing.weekend * 1.2).toLocaleString() : "N/A",
             },
             description: villa.description || "",
             amenities: Array.isArray(villa.amenities) ? villa.amenities : (villa.facilities?.map((f) => f.name) || []),
             capacity: Number(villa.guests) || 0,
-            rating: Number(villa.rating) || 4.8,
+            rating: Number(villa.rating) || 0,
             rooms: Number(villa.bedrooms) || 0,
-            area: "3500 sq ft",
+            area: "",
             features: {
               bedrooms: Number(villa.bedrooms) || 0,
               bathrooms: Number(villa.bathrooms) || 0,
-              balcony: "Ocean View",
-              speciality: "Private Pool",
+              balcony: "",
+              speciality: "",
             },
           }
         })
         setVillas(processedProperties)
       } catch (err) {
         console.error("Error fetching villas:", err)
-        setError("Our server is currently updating. Showing our luxury collection below.")
-        // Create fallback properties using our image collections
-        const fallbacks = createFallbackProperties()
-        setVillas(fallbacks)
+        // No fabricated fallback properties: an outage shows the error +
+        // Retry below and keeps any previously loaded villas on screen.
+        setError("We couldn't load the villas right now. Please try again in a moment.")
       } finally {
         setLoading(false)
       }
@@ -106,8 +142,8 @@ const VillaSwiper = () => {
       id: villaId,
       _id: villaId,
       name: villa.roomType,
-      location: `${villa.hotel.address}, ${villa.hotel.city}`,
-      price: Number.parseInt(villa.pricePerNight.replace(/,/g, "")),
+      location: villa.hotel.address,
+      price: Number(villa.weekdayRaw) || 0,
       description: villa.description,
       images: villa.allImages || villa.images, // Pass ALL images to the detail view
       guests: villa.capacity,
@@ -118,7 +154,7 @@ const VillaSwiper = () => {
       type: "VILLA",
     }
 
-    console.log("Navigating to villa details with data:", villaData)
+    
 
     // Navigate to villa details page
     navigate(`/villa/${villaId}`, { state: { villa: villaData } })
@@ -178,12 +214,17 @@ const VillaSwiper = () => {
   // Auto-rotate carousel
   useEffect(() => {
     const interval = setInterval(() => {
-      if (!isAnimating && villas.length > 0) {
+      if (!isAnimating && villas.length > 0 && !autoplayPausedRef.current && !document.hidden) {
         nextSlide()
       }
     }, 5000)
     return () => clearInterval(interval)
   }, [isAnimating, nextSlide, villas.length])
+
+  // Keep the active slide valid if a refetch returns fewer villas.
+  useEffect(() => {
+    if (currentIndex >= villas.length && villas.length > 0) setCurrentIndex(0)
+  }, [currentIndex, villas.length])
 
   // Enhanced keyboard navigation with visual feedback
   useEffect(() => {
@@ -192,6 +233,11 @@ const VillaSwiper = () => {
     const handleKeyDown = (e) => {
       // Only respond to keyboard if not already animating and key not already pressed
       if (isAnimating || activeKeys.has(e.key)) return
+      // Never hijack keys while the guest is typing or using a form control
+      // (hero date picker, search boxes) or while a modal is open.
+      const t = e.target
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return
+      if (document.querySelector('[role="dialog"]')) return
       // Only respond to keyboard if swiper is in viewport
       if (swiperRef.current) {
         const rect = swiperRef.current.getBoundingClientRect()
@@ -204,7 +250,7 @@ const VillaSwiper = () => {
           // Provide visual feedback for keypresses
           let shouldAnimate = false
           let direction = ""
-          if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+          if (e.key === "ArrowLeft") {
             // Provide visual feedback for left movement (which will go to previous slide)
             if (swiperRef.current) {
               swiperRef.current.style.transform = "translateX(20px)"
@@ -217,7 +263,7 @@ const VillaSwiper = () => {
             }
             shouldAnimate = true
             direction = "prev" // Left key moves to previous slide
-          } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+          } else if (e.key === "ArrowRight") {
             // Provide visual feedback for right movement (which will go to next slide)
             if (swiperRef.current) {
               swiperRef.current.style.transform = "translateX(-20px)"
@@ -615,12 +661,12 @@ const VillaSwiper = () => {
           <div className="flex flex-wrap items-center justify-center mt-3 gap-2 sm:gap-4 text-xs sm:text-sm font-medium">
             <div className="flex items-center bg-gradient-to-r from-amber-50 to-amber-100/80 px-3 py-1 rounded-full border border-amber-200/50">
               <span className="text-amber-800">
-                <span className="mr-1 text-xs">⭐</span>Tourism Board of India, 2024
+                <Award className="w-3.5 h-3.5 mr-1 inline-block align-[-2px]" />Tourism Board of India, 2024
               </span>
             </div>
             <div className="flex items-center bg-gradient-to-r from-amber-50 to-amber-100/80 px-3 py-1 rounded-full border border-amber-200/50">
               <span className="text-amber-800">
-                <span className="mr-1 text-xs">🏆</span>Travel & Leisure Awards, 2023
+                <Trophy className="w-3.5 h-3.5 mr-1 inline-block align-[-2px]" />Travel & Leisure Awards, 2023
               </span>
             </div>
           </div>
@@ -640,14 +686,21 @@ const VillaSwiper = () => {
         )}
 
         {error && (
-          <div className="bg-amber-50 text-amber-800 p-3 rounded-lg mb-4 text-center border border-amber-200 text-sm">
-            {error}
+          <div className="bg-amber-50 text-amber-800 p-3 rounded-lg mb-4 text-center border border-amber-200 text-sm" role="alert">
+            {error}{" "}
+            <button type="button" onClick={() => reloadRef.current?.()} className="font-semibold underline underline-offset-2 hover:text-amber-900">
+              Retry
+            </button>
           </div>
         )}
 
         {/* Villa Swiper Carousel Container - Scaled & Responsive */}
         {!loading && villas.length > 0 && (
-          <div className="relative h-[440px] sm:h-[480px] md:h-[520px] mb-4 sm:mb-6 overflow-hidden villa-swiper-container w-full select-none">
+          <div className="relative h-[440px] sm:h-[480px] md:h-[520px] mb-4 sm:mb-6 overflow-hidden villa-swiper-container w-full select-none"
+            onMouseEnter={() => { autoplayPausedRef.current = true }}
+            onMouseLeave={() => { autoplayPausedRef.current = false }}
+            onFocus={() => { autoplayPausedRef.current = true }}
+            onBlur={() => { autoplayPausedRef.current = false }}>
             <div
               ref={swiperRef}
               className="relative w-full h-full flex items-center justify-center will-change-transform cursor-grab"
@@ -668,7 +721,7 @@ const VillaSwiper = () => {
                     {/* Villa Image */}
                     <div className="relative">
                       <img
-                        src={villa.images[0] || "/placeholder.svg"}
+                        src={villaCoverImage(villa, { thumb: true })}
                         alt={villa.roomType}
                         className="w-full h-36 sm:h-40 md:h-44 object-cover"
                         loading={Math.abs(index - currentIndex) <= 1 ? "eager" : "lazy"}
@@ -676,12 +729,14 @@ const VillaSwiper = () => {
                         width="640"
                         height="360"
                         onError={(e) => {
+                          if (e.currentTarget.dataset.fbk) return
+                          e.currentTarget.dataset.fbk = "1"
                           e.currentTarget.src = "/placeholder.svg"
                         }}
                       />
                       <div className="absolute top-2.5 right-2.5 bg-white/95 backdrop-blur-sm rounded-full px-2.5 py-0.5 flex items-center gap-1 border border-gray-100">
                         <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
-                        <span className="text-xs font-semibold text-gray-800">{villa.rating}</span>
+                        <span className="text-xs font-semibold text-gray-800">{villa.rating > 0 ? villa.rating : "New"}</span>
                       </div>
                       <div className="absolute top-2.5 left-2.5 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] text-white rounded-md text-[11px] px-2 py-0.5 font-medium">
                         {villa.hotel.city}
@@ -705,7 +760,7 @@ const VillaSwiper = () => {
                         </div>
                         <div className="bg-amber-50/70 rounded-lg p-1.5 text-center border border-amber-200/40">
                           <Maximize className="w-3.5 h-3.5 text-[#D4AF37] mx-auto mb-0.5" />
-                          <div className="text-xs font-semibold text-gray-800 truncate">{villa.area}</div>
+                          <div className="text-xs font-semibold text-gray-800 truncate">{villa.area || "—"}</div>
                           <div className="text-[10px] text-gray-500">Area</div>
                         </div>
                         <div className="bg-amber-50/70 rounded-lg p-1.5 text-center border border-amber-200/40">
@@ -714,8 +769,8 @@ const VillaSwiper = () => {
                           <div className="text-[10px] text-gray-500">Guests</div>
                         </div>
                         <div className="bg-amber-50/70 rounded-lg p-1.5 text-center border border-amber-200/40">
-                          <div className="w-3.5 h-3.5 text-[#D4AF37] mx-auto mb-0.5 text-xs">✨</div>
-                          <div className="text-xs font-semibold text-gray-800 truncate">{villa.features?.speciality || "Pool"}</div>
+                          <Sparkles className="w-3.5 h-3.5 text-[#D4AF37] mx-auto mb-0.5" />
+                          <div className="text-xs font-semibold text-gray-800 truncate">{villa.features?.speciality || villa.amenities?.[0] || "—"}</div>
                           <div className="text-[10px] text-gray-500">Feature</div>
                         </div>
                       </div>
@@ -796,25 +851,45 @@ const VillaSwiper = () => {
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
               {/* Pricing details */}
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-amber-50 border border-amber-200/60 flex items-center justify-center text-base">
-                  🏷️
+                <div className="w-9 h-9 rounded-full bg-amber-50 border border-amber-200/60 flex items-center justify-center">
+                  <Tag className="w-4 h-4 text-[#D4AF37]" />
                 </div>
                 <div>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-xl sm:text-2xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-[#D4AF37] to-[#BFA181]">
-                      {formatPrice(villas[currentIndex]?.pricePerNight)}
-                    </span>
-                    <span className="text-gray-500 text-xs">/ night</span>
+                  <div className="flex items-baseline gap-1 flex-wrap">
+                    {swiperOfferPrice > 0 ? (
+                      <>
+                        <span className="text-sm sm:text-base font-semibold text-gray-400 line-through">
+                          ₹{formatPrice(villas[currentIndex]?.pricePerNight)}
+                        </span>
+                        <span className="text-xl sm:text-2xl font-bold text-green-600">
+                          ₹{swiperOfferPrice.toLocaleString("en-IN")}
+                        </span>
+                        <span className="align-middle text-[10px] font-semibold text-green-600 bg-green-50 border border-green-200 rounded px-1 py-0.5">Offer</span>
+                      </>
+                    ) : Number(villas[currentIndex]?.weekdayRaw) > 0 ? (
+                      <span className="text-xl sm:text-2xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-[#D4AF37] to-[#BFA181]">
+                        ₹{formatPrice(villas[currentIndex]?.pricePerNight)}
+                      </span>
+                    ) : (
+                      <span className="text-lg sm:text-xl font-bold text-gray-500">Price on request</span>
+                    )}
+                    {Number(villas[currentIndex]?.weekdayRaw) > 0 && <span className="text-gray-500 text-xs">/ night</span>}
                   </div>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-[11px] text-gray-500">
-                      Weekday: <strong className="text-gray-700">₹{formatPrice(villas[currentIndex]?.pricing?.weekday)}</strong>
-                    </span>
-                    <span className="text-gray-300">•</span>
-                    <span className="text-[11px] text-gray-500">
-                      Weekend: <strong className="text-gray-700">₹{formatPrice(villas[currentIndex]?.pricing?.weekend)}</strong>
-                    </span>
-                  </div>
+                  {(Number(villas[currentIndex]?.weekdayRaw) > 0 || Number(villas[currentIndex]?.weekendRaw) > 0) && (
+                    <div className="flex items-center gap-2 mt-0.5">
+                      {Number(villas[currentIndex]?.weekdayRaw) > 0 && (
+                        <span className="text-[11px] text-gray-500">
+                          Weekday: <strong className="text-gray-700">₹{formatPrice(villas[currentIndex]?.pricing?.weekday)}</strong>
+                        </span>
+                      )}
+                      {Number(villas[currentIndex]?.weekdayRaw) > 0 && Number(villas[currentIndex]?.weekendRaw) > 0 && <span className="text-gray-300">•</span>}
+                      {Number(villas[currentIndex]?.weekendRaw) > 0 && (
+                        <span className="text-[11px] text-gray-500">
+                          Weekend: <strong className="text-gray-700">₹{formatPrice(villas[currentIndex]?.pricing?.weekend)}</strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

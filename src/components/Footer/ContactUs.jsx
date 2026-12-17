@@ -1,26 +1,29 @@
-import React, { useState } from "react"
+import React, { useState, useEffect, useRef } from "react"
 import { Phone, Mail, MapPin, Send, CheckCircle, Sparkles, ExternalLink, Navigation } from "lucide-react"
 import { motion, AnimatePresence } from "framer-motion"
 import { API_BASE_URL } from "../../config/api"
-import { getRateLimitMessage } from "../../utils/apiClient"
+import { getRateLimitMessage, getRetryAfterSeconds, formatRetryAfter, friendlyErrorMessage } from "../../utils/apiClient"
+import { countryCodes } from "../../utils/countryCodes"
 
-const countryCodes = [
-  { code: "+91", name: "India", flag: "🇮🇳" },
-  { code: "+1", name: "United States / Canada", flag: "🇺🇸" },
-  { code: "+44", name: "United Kingdom", flag: "🇬🇧" },
-  { code: "+971", name: "UAE", flag: "🇦🇪" },
-  { code: "+65", name: "Singapore", flag: "🇸🇬" },
-  { code: "+60", name: "Malaysia", flag: "🇲🇾" },
-  { code: "+61", name: "Australia", flag: "🇦🇺" },
-  { code: "+49", name: "Germany", flag: "🇩🇪" },
-  { code: "+33", name: "France", flag: "🇫🇷" },
-  { code: "+966", name: "Saudi Arabia", flag: "🇸🇦" },
-  { code: "+974", name: "Qatar", flag: "🇶🇦" },
-  { code: "+965", name: "Kuwait", flag: "🇰🇼" },
-  { code: "+968", name: "Oman", flag: "🇴🇲" },
-  { code: "+973", name: "Bahrain", flag: "🇧🇭" },
-  { code: "+94", name: "Sri Lanka", flag: "🇱🇰" },
-]
+// Never surface a backend body to the guest: 503s carry infrastructure text
+// (e.g. "DATABASE_URL is not configured") and unknown statuses can carry
+// anything. Map by status to copy a person can act on.
+function contactErrorMessage(response, data) {
+  const status = response.status
+  if (status === 429) {
+    return getRateLimitMessage(response, data, "Too many attempts. Please try again later.")
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return "Our server is temporarily unavailable. Please try again in a moment."
+  }
+  if (status >= 500) {
+    return "Something went wrong while sending your message. Please try again."
+  }
+  if (status === 400 || status === 422) {
+    return "Please check the details you entered and try again."
+  }
+  return "Something went wrong. Please try again."
+}
 
 export default function Contact() {
   const [countryCode, setCountryCode] = useState("+91")
@@ -32,14 +35,32 @@ export default function Contact() {
     message: "",
   })
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [retryCountdown, setRetryCountdown] = useState(0)
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [formErrors, setFormErrors] = useState({})
   const [isMapLoaded, setIsMapLoaded] = useState(false)
+  const submitLockRef = useRef(false)
+  const successTimerRef = useRef(null)
+
+  // If Maps is blocked/slow the iframe onLoad may never fire — don't spin forever.
+  useEffect(() => {
+    const t = setTimeout(() => setIsMapLoaded(true), 6000)
+    return () => clearTimeout(t)
+  }, [])
+
+  // A pending "back to the form" timer from an earlier submission must not
+  // fire after unmount (or wipe a newer success state).
+  useEffect(() => () => {
+    if (successTimerRef.current) clearTimeout(successTimerRef.current)
+  }, [])
 
   const handleChange = (e) => {
     const { name, value } = e.target
 
     if (name === "phone") {
+      // Digits only, capped at 15. No maxLength on the input: a pasted
+      // "+91 98765 43210" was truncated to 15 raw characters *before*
+      // non-digits were stripped, silently dropping real digits.
       const numericValue = value.replace(/[^0-9]/g, "")
       const limitedValue = numericValue.slice(0, 15)
       setFormState((prev) => ({
@@ -53,37 +74,64 @@ export default function Contact() {
       }))
     }
 
-    if (formErrors[name]) {
-      setFormErrors((prev) => ({
-        ...prev,
-        [name]: null,
-      }))
+    if (formErrors[name] || formErrors.submit) {
+      setFormErrors((prev) => ({ ...prev, [name]: null, submit: null }))
     }
   }
 
+  useEffect(() => {
+    if (retryCountdown <= 0) return
+    const t = setTimeout(() => setRetryCountdown((s) => Math.max(0, s - 1)), 1000)
+    return () => clearTimeout(t)
+  }, [retryCountdown])
+
+  // Once the cooldown ends the warning is stale — leaving it up next to an
+  // enabled button tells the guest they still cannot send when they can.
+  useEffect(() => {
+    if (retryCountdown !== 0) return
+    setFormErrors((prev) =>
+      typeof prev.submit === "string" && prev.submit.startsWith("Too many attempts")
+        ? { ...prev, submit: null }
+        : prev
+    )
+  }, [retryCountdown])
+
   const handleSubmit = async (e) => {
     e.preventDefault()
+    // Guard against double-clicks and programmatic double submits: state
+    // updates are async, so `isSubmitting` alone let two POSTs through.
+    if (submitLockRef.current || retryCountdown > 0) return
+
+    const name = formState.name.trim()
+    const email = formState.email.trim()
+    const phone = formState.phone.trim()
+    const subject = formState.subject.trim()
+    const message = formState.message.trim()
 
     const errors = {}
-    if (!formState.name.trim()) errors.name = "Name is required"
-    if (!formState.email.trim()) errors.email = "Email is required"
-    else if (!/\S+@\S+\.\S+/.test(formState.email)) errors.email = "Email is invalid"
-    if (!formState.phone.trim()) errors.phone = "Phone number is required"
-    else if (formState.phone.trim().length < 6)
+    if (!name) errors.name = "Name is required"
+    if (!email) errors.email = "Email is required"
+    else if (!/\S+@\S+\.\S+/.test(email)) errors.email = "Email is invalid"
+    if (phone && phone.length < 6)
       errors.phone = "Please enter a valid phone number"
-    if (!formState.message.trim()) errors.message = "Message is required"
+    if (!message) errors.message = "Message is required"
 
     if (Object.keys(errors).length > 0) {
       setFormErrors(errors)
       return
     }
 
+    submitLockRef.current = true
+    setFormErrors({})
     setIsSubmitting(true)
 
     try {
       const payload = {
-        ...formState,
-        phone: `${countryCode} ${formState.phone}`.trim(),
+        name,
+        email,
+        subject,
+        message,
+        phone: phone ? `${countryCode} ${phone}` : "",
       }
       const response = await fetch(`${API_BASE_URL}/api/contact`, {
         method: "POST",
@@ -95,23 +143,33 @@ export default function Contact() {
 
       const data = await response.json().catch(() => ({}))
       if (!response.ok) {
-        throw new Error(getRateLimitMessage(response, data, "Failed to send message"))
+        const err = new Error(contactErrorMessage(response, data))
+        err.retryAfterSeconds = getRetryAfterSeconds(response, data)
+        throw err
       }
 
       if (data.success === false) {
-        throw new Error(data.error || "Failed to send message")
+        throw new Error("Something went wrong while sending your message. Please try again.")
       }
 
       setIsSubmitted(true)
       setFormState({ name: "", email: "", phone: "", subject: "", message: "" })
 
-      setTimeout(() => {
+      if (successTimerRef.current) clearTimeout(successTimerRef.current)
+      successTimerRef.current = setTimeout(() => {
         setIsSubmitted(false)
       }, 5000)
     } catch (error) {
-      console.error("Contact form error:", error)
-      setFormErrors({ submit: error.message || "Something went wrong. Please try again." })
+      if (error instanceof TypeError) {
+        setFormErrors({ submit: "Cannot reach the server. Please check your connection and try again in a moment." })
+      } else if (error.retryAfterSeconds > 0) {
+        setRetryCountdown(error.retryAfterSeconds)
+        setFormErrors({ submit: `Too many attempts. Please try again in ${formatRetryAfter(error.retryAfterSeconds)}.` })
+      } else {
+        setFormErrors({ submit: friendlyErrorMessage(error, "Something went wrong. Please try again.") })
+      }
     } finally {
+      submitLockRef.current = false
       setIsSubmitting(false)
     }
   }
@@ -156,6 +214,8 @@ export default function Contact() {
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
                   transition={{ duration: 0.3 }}
+                  role="status"
+                  aria-live="polite"
                 >
                   <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mb-4 border border-emerald-200">
                     <CheckCircle className="w-8 h-8" />
@@ -168,7 +228,7 @@ export default function Contact() {
                   </p>
                 </motion.div>
               ) : (
-                <form className="space-y-4 sm:space-y-5" onSubmit={handleSubmit}>
+                <form className="space-y-4 sm:space-y-5" onSubmit={handleSubmit} aria-busy={isSubmitting} noValidate>
                   {/* Name */}
                   <div>
                     <label
@@ -183,14 +243,13 @@ export default function Contact() {
                       name="name"
                       value={formState.name}
                       onChange={handleChange}
-                      placeholder="Your full name"
-                      required
+                      aria-invalid={!!formErrors.name} aria-describedby={formErrors.name ? "name-error" : undefined} maxLength={100} placeholder="Your full name"
                       className={`w-full px-4 py-2.5 sm:py-3 text-sm sm:text-base bg-gray-50/70 hover:bg-gray-50 focus:bg-white border ${
                         formErrors.name ? "border-red-400" : "border-gray-200"
                       } rounded-xl focus:outline-none focus:border-black transition-colors text-gray-900 placeholder:text-gray-400`}
                     />
                     {formErrors.name && (
-                      <p className="mt-1 text-xs sm:text-sm text-red-500">{formErrors.name}</p>
+                      <p id="name-error" role="alert" className="mt-1 text-xs sm:text-sm text-red-500">{formErrors.name}</p>
                     )}
                   </div>
 
@@ -203,19 +262,19 @@ export default function Contact() {
                       Email
                     </label>
                     <input
-                      type="email"
+                      type="text"
+                      inputMode="email"
                       id="email"
                       name="email"
                       value={formState.email}
                       onChange={handleChange}
-                      placeholder="your.email@example.com"
-                      required
+                      aria-invalid={!!formErrors.email} aria-describedby={formErrors.email ? "email-error" : undefined} maxLength={100} placeholder="your.email@example.com"
                       className={`w-full px-4 py-2.5 sm:py-3 text-sm sm:text-base bg-gray-50/70 hover:bg-gray-50 focus:bg-white border ${
                         formErrors.email ? "border-red-400" : "border-gray-200"
                       } rounded-xl focus:outline-none focus:border-black transition-colors text-gray-900 placeholder:text-gray-400`}
                     />
                     {formErrors.email && (
-                      <p className="mt-1 text-xs sm:text-sm text-red-500">{formErrors.email}</p>
+                      <p id="email-error" role="alert" className="mt-1 text-xs sm:text-sm text-red-500">{formErrors.email}</p>
                     )}
                   </div>
 
@@ -225,13 +284,13 @@ export default function Contact() {
                       htmlFor="phone"
                       className="block text-xs sm:text-sm font-medium text-gray-700 mb-1.5"
                     >
-                      Phone Number
+                      Phone Number <span className="text-gray-400 font-normal">(Optional)</span>
                     </label>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col min-[420px]:flex-row gap-2">
                       <select
-                        value={countryCode}
+                        aria-label="Country code" value={countryCode}
                         onChange={(e) => setCountryCode(e.target.value)}
-                        className="bg-gray-50/70 hover:bg-gray-50 focus:bg-white border border-gray-200 rounded-xl px-2.5 py-2.5 sm:py-3 text-xs sm:text-sm font-medium text-gray-800 focus:outline-none focus:border-black transition-colors shrink-0"
+                        className="w-full min-[420px]:w-auto bg-gray-50/70 hover:bg-gray-50 focus:bg-white border border-gray-200 rounded-xl px-2.5 py-2.5 sm:py-3 text-xs sm:text-sm font-medium text-gray-800 focus:outline-none focus:border-black transition-colors shrink-0"
                       >
                         {countryCodes.map((c) => (
                           <option key={`${c.code}-${c.name}`} value={c.code}>
@@ -245,15 +304,14 @@ export default function Contact() {
                         name="phone"
                         value={formState.phone}
                         onChange={handleChange}
-                        placeholder="Mobile number"
-                        required
+                        aria-invalid={!!formErrors.phone} aria-describedby={formErrors.phone ? "phone-error" : undefined} placeholder="Mobile number"
                         className={`w-full px-4 py-2.5 sm:py-3 text-sm sm:text-base bg-gray-50/70 hover:bg-gray-50 focus:bg-white border ${
                           formErrors.phone ? "border-red-400" : "border-gray-200"
                         } rounded-xl focus:outline-none focus:border-black transition-colors text-gray-900 placeholder:text-gray-400`}
                       />
                     </div>
                     {formErrors.phone && (
-                      <p className="mt-1 text-xs sm:text-sm text-red-500">{formErrors.phone}</p>
+                      <p id="phone-error" role="alert" className="mt-1 text-xs sm:text-sm text-red-500">{formErrors.phone}</p>
                     )}
                   </div>
 
@@ -271,7 +329,7 @@ export default function Contact() {
                       name="subject"
                       value={formState.subject}
                       onChange={handleChange}
-                      placeholder="Reservation inquiry, event booking, etc."
+                      maxLength={200} placeholder="Reservation inquiry, event booking, etc."
                       className="w-full px-4 py-2.5 sm:py-3 text-sm sm:text-base bg-gray-50/70 hover:bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:border-black transition-colors text-gray-900 placeholder:text-gray-400"
                     />
                   </div>
@@ -289,20 +347,19 @@ export default function Contact() {
                       name="message"
                       value={formState.message}
                       onChange={handleChange}
-                      placeholder="Tell us about your dates, guest count, or any special requests..."
-                      required
+                      aria-invalid={!!formErrors.message} aria-describedby={formErrors.message ? "message-error" : undefined} maxLength={10000} placeholder="Tell us about your dates, guest count, or any special requests..."
                       rows={4}
                       className={`w-full px-4 py-2.5 sm:py-3 text-sm sm:text-base bg-gray-50/70 hover:bg-gray-50 focus:bg-white border ${
                         formErrors.message ? "border-red-400" : "border-gray-200"
                       } rounded-xl focus:outline-none focus:border-black transition-colors text-gray-900 placeholder:text-gray-400 resize-none`}
                     />
                     {formErrors.message && (
-                      <p className="mt-1 text-xs sm:text-sm text-red-500">{formErrors.message}</p>
+                      <p id="message-error" role="alert" className="mt-1 text-xs sm:text-sm text-red-500">{formErrors.message}</p>
                     )}
                   </div>
 
                   {formErrors.submit && (
-                    <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs sm:text-sm">
+                    <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs sm:text-sm" role="alert">
                       {formErrors.submit}
                     </div>
                   )}
@@ -310,11 +367,17 @@ export default function Contact() {
                   {/* Submit Button */}
                   <button
                     type="submit"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || retryCountdown > 0}
+                    aria-busy={isSubmitting}
                     className="w-full bg-black hover:bg-gray-900 text-white font-medium py-3 sm:py-3.5 px-6 rounded-xl transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed text-sm sm:text-base"
                   >
                     {isSubmitting ? (
-                      <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <>
+                        <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <span className="sr-only">Sending message…</span>
+                      </>
+                    ) : retryCountdown > 0 ? (
+                      <span>Too many attempts — retry in {Math.floor(retryCountdown / 60)}:{String(retryCountdown % 60).padStart(2, "0")}</span>
                     ) : (
                       <>
                         <span>Send Message</span>

@@ -4,6 +4,7 @@ import { toast } from "../utils/toast";
 import Hero from "../components/Hero";
 import FeaturedDestination from "../components/FeaturedDestination";
 import VillaSwiper from "../components/VillaSwiper";
+import MobileHomeView from "../components/MobileHomeView";
 
 const Home = () => {
   const location = useLocation();
@@ -47,9 +48,12 @@ const Home = () => {
 
   return (
     <>
-      <Hero />
-      <FeaturedDestination />
-      <VillaSwiper />
+      <MobileHomeView />
+      <div className="hidden md:block">
+        <Hero />
+        <FeaturedDestination />
+        <VillaSwiper />
+      </div>
     </>
   );
 };

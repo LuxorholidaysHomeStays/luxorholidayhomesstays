@@ -9,7 +9,7 @@ import { API_BASE_URL } from '../config/api'
  */
 export const fetchVillaAmenities = async (villaName) => {
   try {
-    console.log(`[AMENITIES API] Fetching amenities for villa: ${villaName}`);
+    
     
     // Encode villa name to handle special characters and spaces
     const encodedVillaName = encodeURIComponent(villaName);
@@ -23,7 +23,7 @@ export const fetchVillaAmenities = async (villaName) => {
 
     if (!response.ok) {
       if (response.status === 404) {
-        console.log(`[AMENITIES API] No amenities found for villa: ${villaName}`);
+        
         return { success: true, data: { amenities: [] } }; // Return empty amenities as fallback
       }
       throw new Error(`HTTP error! status: ${response.status}`);
@@ -31,7 +31,7 @@ export const fetchVillaAmenities = async (villaName) => {
 
     const data = await response.json();
     const amenities = data.data?.amenities || data.amenities || [];
-    console.log(`[AMENITIES API] Successfully fetched amenities for ${villaName}:`, amenities.length, 'amenities');
+    
     
     return {
       success: true,
@@ -61,7 +61,7 @@ export const fetchVillaAmenities = async (villaName) => {
  */
 export const fetchAllVillasAmenities = async () => {
   try {
-    console.log('[AMENITIES API] Fetching amenities for all villas');
+    
     
     const response = await fetch(`${API_BASE_URL}/api/amenities/all`, {
       method: 'GET',
@@ -76,7 +76,7 @@ export const fetchAllVillasAmenities = async () => {
 
     const data = await response.json();
     const list = data.data || [];
-    console.log('[AMENITIES API] Successfully fetched amenities for all villas:', list.length, 'villas');
+    
     
     return {
       success: true,
