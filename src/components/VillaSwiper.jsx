@@ -198,16 +198,25 @@ const VillaSwiper = () => {
     return formatCompactPrice(numPrice)
   }
 
-  // Handle resize events
+  // Handle resize events (debounced)
   useEffect(() => {
+    let timer = null
     const handleResize = () => {
       const width = window.innerWidth
-      setWindowWidth(width)
-      setIsMobile(width < 640)
+      setWindowWidth((prev) => (prev === width ? prev : width))
+      const mobile = width < 640
+      setIsMobile((prev) => (prev === mobile ? prev : mobile))
+    }
+    const onResize = () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(handleResize, 120)
     }
     handleResize()
-    window.addEventListener("resize", handleResize)
-    return () => window.removeEventListener("resize", handleResize)
+    window.addEventListener("resize", onResize, { passive: true })
+    return () => {
+      window.removeEventListener("resize", onResize)
+      if (timer) clearTimeout(timer)
+    }
   }, [])
 
   // Auto-rotate carousel

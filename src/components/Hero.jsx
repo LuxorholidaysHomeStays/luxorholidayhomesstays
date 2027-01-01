@@ -446,15 +446,26 @@ const useNavbarHeight = () => {
         document.querySelector("header nav") || document.querySelector("header") || document.querySelector("nav")
 
       if (navbar) {
-        setNavbarHeight(navbar.offsetHeight)
+        const nextH = navbar.offsetHeight
+        setNavbarHeight((prev) => (prev === nextH ? prev : nextH))
       } else {
-        setNavbarHeight(80) // Default height if navbar not found
+        setNavbarHeight((prev) => (prev === 80 ? prev : 80)) // Default height if navbar not found
       }
     }
 
-    setTimeout(updateNavbarHeight, 100)
-    window.addEventListener("resize", updateNavbarHeight)
-    return () => window.removeEventListener("resize", updateNavbarHeight)
+    let timer = null
+    const onResize = () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(updateNavbarHeight, 120)
+    }
+
+    const initTimer = setTimeout(updateNavbarHeight, 100)
+    window.addEventListener("resize", onResize, { passive: true })
+    return () => {
+      clearTimeout(initTimer)
+      if (timer) clearTimeout(timer)
+      window.removeEventListener("resize", onResize)
+    }
   }, [])
   return navbarHeight
 }
@@ -547,14 +558,22 @@ const Hero = () => {
     };
   }, []);
 
-  // Check for mobile screen size
+  // Check for mobile screen size (debounced)
   useEffect(() => {
+    let timer = null
     const handleResize = () => {
-      setIsMobile(window.innerWidth < 768)
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        const mobile = window.innerWidth < 768
+        setIsMobile((prev) => (prev === mobile ? prev : mobile))
+      }, 120)
     }
 
-    window.addEventListener('resize', handleResize)
-    return () => window.removeEventListener('resize', handleResize)
+    window.addEventListener('resize', handleResize, { passive: true })
+    return () => {
+      window.removeEventListener('resize', handleResize)
+      if (timer) clearTimeout(timer)
+    }
   }, [])
 
   // Typewriter effect for "Comfort"

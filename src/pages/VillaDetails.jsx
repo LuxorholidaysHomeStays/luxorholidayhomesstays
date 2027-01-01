@@ -282,12 +282,13 @@ export default function VillaDetails() {
     }
   }, [id, location.state])
 
-  // Fetch blocked dates when villa is loaded
+  // Fetch blocked dates when villa ID changes
   useEffect(() => {
-    if (villa && (villa._id || villa.id)) {
-      fetchBlockedDates(villa._id || villa.id)
+    const vid = villa?._id || villa?.id
+    if (vid) {
+      fetchBlockedDates(vid)
     }
-  }, [villa])
+  }, [villa?._id, villa?.id])
 
   // Keep availability fresh while the page stays open: other guests' 5-minute
   // holds appear automatically (and expired ones drop out locally in the

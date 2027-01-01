@@ -296,33 +296,41 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
     [enrichedVillas]
   );
 
-  // 12 horizontal auto-playing video tour cards (District-style reels)
+  // 4 villa tour reel cards mapped to their dedicated walkthrough videos
   const reelItems = useMemo(() => {
-    const TOUR_VIDEOS = [
-      "/videos/tour-1.mp4",
-      "/videos/tour-2.mp4",
-      "/videos/tour-3.mp4",
-      "/videos/tour-4.mp4",
-      "/videos/tour-5.mp4",
+    const REEL_SPECS = [
+      {
+        match: "villa opul",
+        videoUrl: "https://midudhdephhmknfbibno.supabase.co/storage/v1/object/public/villa-reels/villa-opul.mp4",
+        viewedLabel: "1.4k+ viewed",
+      },
+      {
+        match: "rooftop",
+        videoUrl: "https://midudhdephhmknfbibno.supabase.co/storage/v1/object/public/villa-reels/rooftop-villa.mp4",
+        viewedLabel: "2.1k+ viewed",
+      },
+      {
+        match: "empire",
+        videoUrl: "https://midudhdephhmknfbibno.supabase.co/storage/v1/object/public/villa-reels/empire-villa.mp4",
+        viewedLabel: "1.8k+ viewed",
+      },
+      {
+        match: "east coast",
+        videoUrl: "https://midudhdephhmknfbibno.supabase.co/storage/v1/object/public/villa-reels/east-coast-villa.mp4",
+        viewedLabel: "3.2k+ viewed",
+      },
     ];
-    const FALLBACK_LABELS = [
-      "1.4k+ viewed",
-      "2.1k+ viewed",
-      "980+ viewed",
-      "1.8k+ viewed",
-      "3.2k+ viewed",
-      "1.1k+ viewed",
-    ];
-    const source = enrichedVillas.length > 0 ? enrichedVillas : [];
-    const targetCount = 12;
+    if (!enrichedVillas.length) return [];
     const out = [];
-    if (source.length === 0) return out;
-    for (let i = 0; i < targetCount; i += 1) {
-      const v = source[i % source.length];
+    for (let i = 0; i < REEL_SPECS.length; i += 1) {
+      const spec = REEL_SPECS[i];
+      const v =
+        enrichedVillas.find((x) => (x.name || "").toLowerCase().includes(spec.match)) ||
+        enrichedVillas[i % enrichedVillas.length];
       out.push({
         key: `reel-${v._normId}-${i}`,
-        videoUrl: TOUR_VIDEOS[i % TOUR_VIDEOS.length],
-        viewedLabel: FALLBACK_LABELS[i % FALLBACK_LABELS.length],
+        videoUrl: spec.videoUrl,
+        viewedLabel: spec.viewedLabel,
         villa: v,
       });
     }
@@ -742,16 +750,22 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                   }}
                   className="relative w-[58vw] max-w-[230px] h-[310px] rounded-[24px] overflow-hidden shrink-0 snap-start bg-[#1A1A1A] border border-white/40 shadow-[0_12px_28px_rgba(26,26,26,0.16)] text-left active:scale-[0.98] transition-transform"
                 >
-                  <video
-                    src={item.videoUrl}
-                    poster={v._cover || "/eastcoastvilla/EC1.jpg"}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    preload="metadata"
+                  <img
+                    src={v._cover || "/placeholder.svg"}
+                    alt={v.name || "Luxury Villa"}
+                    loading="lazy"
                     className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                    onError={(e) => {
+                      if (e.currentTarget.dataset.fbk) return;
+                      e.currentTarget.dataset.fbk = "1";
+                      e.currentTarget.src = "/placeholder.svg";
+                    }}
                   />
+                  <span className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <span className="w-11 h-11 rounded-full bg-black/50 border border-white/30 flex items-center justify-center">
+                      <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+                    </span>
+                  </span>
                   {/* Subtle top-right District-style trending badge */}
                   <span className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/45 backdrop-blur-md border border-white/25 flex items-center justify-center">
                     <Flame className="w-4 h-4 text-[#F5DE93]" />

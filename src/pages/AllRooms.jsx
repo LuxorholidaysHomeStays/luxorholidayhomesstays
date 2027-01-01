@@ -1221,21 +1221,29 @@ const AllRooms = () => {
                               )}
                             </div>
                             <div className="text-right flex-shrink-0">
-                              {!(Number(villa.price) > 0) ? (
-                                <div className="text-xs sm:text-sm font-semibold text-gray-500">Price on request</div>
-                              ) : offerPriceFor(villa) > 0 && offerPriceFor(villa) < Number(villa.price) ? (
-                                <>
-                                  <div className="text-xs sm:text-sm text-gray-400 line-through">₹{Number(villa.price).toLocaleString("en-IN")}</div>
-                                  <div className="text-base sm:text-lg lg:text-xl font-bold text-green-600">
-                                    ₹{offerPriceFor(villa).toLocaleString("en-IN")}
+                              {(() => {
+                                const baseP = Number(villa.price) || 0;
+                                if (!(baseP > 0)) {
+                                  return <div className="text-xs sm:text-sm font-semibold text-gray-500">Price on request</div>;
+                                }
+                                const offerP = offerPriceFor(villa);
+                                if (offerP > 0 && offerP < baseP) {
+                                  return (
+                                    <>
+                                      <div className="text-xs sm:text-sm text-gray-400 line-through">₹{baseP.toLocaleString("en-IN")}</div>
+                                      <div className="text-base sm:text-lg lg:text-xl font-bold text-green-600">
+                                        ₹{offerP.toLocaleString("en-IN")}
+                                      </div>
+                                      <div className="text-[10px] sm:text-[11px] font-semibold text-green-600 bg-green-50 border border-green-200 rounded px-1 inline-block">Offer Price</div>
+                                    </>
+                                  );
+                                }
+                                return (
+                                  <div className="text-base sm:text-lg lg:text-xl font-bold text-[#D4AF37]">
+                                    ₹{baseP.toLocaleString("en-IN")}
                                   </div>
-                                  <div className="text-[10px] sm:text-[11px] font-semibold text-green-600 bg-green-50 border border-green-200 rounded px-1 inline-block">Offer Price</div>
-                                </>
-                              ) : (
-                                <div className="text-base sm:text-lg lg:text-xl font-bold text-[#D4AF37]">
-                                  ₹{Number(villa.price).toLocaleString("en-IN")}
-                                </div>
-                              )}
+                                );
+                              })()}
                               {Number(villa.price) > 0 && <div className="text-[11px] sm:text-xs text-gray-500">per night</div>}
                             </div>
                           </div>

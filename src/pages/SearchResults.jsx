@@ -1,5 +1,5 @@
 import Spinner from '../components/Spinner'
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { useLocation, Link } from "react-router-dom"
 import { motion } from "framer-motion"
 import { FaMapMarkerAlt, FaRegCalendar, FaSwimmingPool, FaWifi, FaStar, FaUsers, FaBed, FaBath } from "react-icons/fa"
@@ -67,6 +67,13 @@ const getVillaAmenities = (villa) => {
   return [];
 }
 
+const SEARCH_IST_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+})
+
 const SearchResults = () => {
   const location = useLocation()
   const resultsRef = useRef(null)
@@ -74,11 +81,11 @@ const SearchResults = () => {
   // Extract search parameters from the URL and validate them: invalid,
   // reversed or past ranges are ignored (with a notice) instead of marking
   // every villa "Available" and showing a bogus night count.
-  const searchParams = new URLSearchParams(location.search)
+  const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search])
   const destination = searchParams.get("location")
   const rawCheckIn = searchParams.get("checkIn") || ""
   const rawCheckOut = searchParams.get("checkOut") || ""
-  const todayIST = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+  const todayIST = SEARCH_IST_FORMATTER.format(new Date())
   let checkIn = null
   let checkOut = null
   let searchNotice = ""

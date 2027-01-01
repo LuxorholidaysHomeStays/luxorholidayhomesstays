@@ -8,18 +8,20 @@ import { API_BASE_URL } from '../config/api'
  * @param {string} date - The date to check for offers (YYYY-MM-DD)
  * @returns {Promise<Object>} - Promise resolving to offer data
  */
+const OFFER_YMD_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 const toOfferYMD = (val) => {
   const s = String(val || '').trim();
   if (!s) return '';
   if (!s.includes('T')) return s.slice(0, 10);
   const dt = new Date(s);
   if (Number.isNaN(dt.getTime())) return s.slice(0, 10);
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(dt);
+  return OFFER_YMD_FORMATTER.format(dt);
 };
 
 export const fetchVillaOfferForDate = async (villaName, date) => {

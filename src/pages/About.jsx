@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 // import { Helmet } from 'react-helmet-async';
 import AOS from 'aos';
 import 'aos/dist/aos.css';
@@ -14,6 +14,18 @@ import Gallery from '../components/About/Gallery';
 import MobileAboutView from '../components/MobileAboutView';
 
 const About = () => {
+    const [isMobile, setIsMobile] = useState(() =>
+        typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+    );
+
+    useEffect(() => {
+        const mq = window.matchMedia('(max-width: 767px)');
+        const onChange = (e) => setIsMobile(e.matches);
+        setIsMobile(mq.matches);
+        mq.addEventListener('change', onChange);
+        return () => mq.removeEventListener('change', onChange);
+    }, []);
+
     useEffect(() => {
         // Initialize AOS
         AOS.init({
@@ -36,22 +48,19 @@ const About = () => {
                 description="Learn about Luxor Holiday Home Stays, our journey, mission, and the luxury villa experiences we craft for every guest."
                 keywords="luxury villas Chennai, luxury villas Pondicherry, Luxor Holiday Home Stays history, about us, villa experiences"
             />
-            <MobileAboutView />
-            <div className="hidden md:block">
-            <AboutWrapper>
-            {/* Hero Section with Video Background */}
-            <HeroSection />
-            
-            {/* Personal Introduction Section */}
-            <PersonalIntro />
-            
-            {/* Mission & Vision Section */}
-            <Mission />
-            
-    
-                <Gallery />
-            </AboutWrapper>
-            </div>
+            {isMobile ? (
+                <MobileAboutView />
+            ) : (
+                <AboutWrapper>
+                    {/* Hero Section with Video Background */}
+                    <HeroSection />
+                    {/* Personal Introduction Section */}
+                    <PersonalIntro />
+                    {/* Mission & Vision Section */}
+                    <Mission />
+                    <Gallery />
+                </AboutWrapper>
+            )}
         </>
     );
 };

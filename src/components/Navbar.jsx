@@ -71,12 +71,21 @@ const Navbar = () => {
             setIsScrolled(false);
         }
 
+        let rafId = 0;
         const handleScroll = () => {
-            setIsScrolled(window.scrollY > 10);
+            if (rafId) return;
+            rafId = requestAnimationFrame(() => {
+                rafId = 0;
+                const next = window.scrollY > 10;
+                setIsScrolled((prev) => (prev === next ? prev : next));
+            });
         };
 
-        window.addEventListener("scroll", handleScroll);
-        return () => window.removeEventListener("scroll", handleScroll);
+        window.addEventListener("scroll", handleScroll, { passive: true });
+        return () => {
+            window.removeEventListener("scroll", handleScroll);
+            if (rafId) cancelAnimationFrame(rafId);
+        };
     }, [location.pathname]);
 
     // Custom login handler

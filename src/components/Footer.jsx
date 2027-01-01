@@ -49,14 +49,22 @@ const Footer = () => {
   });
 
 
-  // Monitor screen size for responsive adjustments
+  // Monitor screen size for responsive adjustments (debounced)
   useEffect(() => {
+    let timer = null;
     const handleResize = () => {
-      setIsMobile(window.innerWidth < 768);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        const mobile = window.innerWidth < 768;
+        setIsMobile((prev) => (prev === mobile ? prev : mobile));
+      }, 120);
     };
 
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener('resize', handleResize, { passive: true });
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
 

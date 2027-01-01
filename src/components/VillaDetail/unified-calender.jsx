@@ -188,33 +188,41 @@ export default function UnifiedCalendar({
     return `${year}-${month}-${day}`
   }
 
-  // Helper function to check if a date is blocked and return the block type
-  const getDateBlockInfo = (date) => {
-    if (!activeBlockedDates || activeBlockedDates.length === 0) return { isBlocked: false, type: null, reason: null };
-
-    const currentDate = parseDay(date) || new Date(date)
-    currentDate.setHours(0, 0, 0, 0) // Normalize time part for comparison
-
-    const blockInfo = activeBlockedDates.find((blockedRange) => {
-      // Handle potential date format issues
+  const normalizedBlocks = useMemo(() => {
+    if (!activeBlockedDates || activeBlockedDates.length === 0) return []
+    return activeBlockedDates.map((blockedRange) => {
       const checkIn = parseDay(blockedRange.checkIn) || new Date(blockedRange.checkIn)
       checkIn.setHours(0, 0, 0, 0)
       const checkOut = parseDay(blockedRange.checkOut) || new Date(blockedRange.checkOut)
       checkOut.setHours(0, 0, 0, 0)
-
-      // Half-open range: the backend stores check_out as the day the villa is
-      // vacated, so that day is free. Marking it blocked made it impossible to
-      // start a new stay the morning after another one ends.
-      return currentDate >= checkIn && currentDate < checkOut;
-    })
-
-    if (blockInfo) {
       return {
-        isBlocked: true,
-        type: blockInfo.type || 'booking', // 'booking', 'blocked' or 'lock'
-        reason: blockInfo.reason || null,
-        expiresAt: blockInfo.expiresAt || null,
-        category: blockInfo.category || null
+        checkInMs: checkIn.getTime(),
+        checkOutMs: checkOut.getTime(),
+        type: blockedRange.type || 'booking',
+        reason: blockedRange.reason || null,
+        expiresAt: blockedRange.expiresAt || null,
+        category: blockedRange.category || null,
+      }
+    })
+  }, [activeBlockedDates])
+
+  // Helper function to check if a date is blocked and return the block type
+  const getDateBlockInfo = (date) => {
+    if (normalizedBlocks.length === 0) return { isBlocked: false, type: null, reason: null }
+
+    const currentDate = parseDay(date) || new Date(date)
+    currentDate.setHours(0, 0, 0, 0)
+    const currentMs = currentDate.getTime()
+
+    for (const blockInfo of normalizedBlocks) {
+      if (currentMs >= blockInfo.checkInMs && currentMs < blockInfo.checkOutMs) {
+        return {
+          isBlocked: true,
+          type: blockInfo.type,
+          reason: blockInfo.reason,
+          expiresAt: blockInfo.expiresAt,
+          category: blockInfo.category,
+        }
       }
     }
 
@@ -409,11 +417,14 @@ export default function UnifiedCalendar({
         </div>
 
         <div className="grid grid-cols-7 gap-1">
-          {days.map((date, index) => {
+          {(() => {
             const today = new Date()
             today.setHours(0, 0, 0, 0)
+            const todayStr = today.toDateString()
+            const isOpal = (villa?.name || "").trim().toLowerCase() === "opal villa"
+            return days.map((date, index) => {
             const isCurrentMonth = date.getMonth() === month
-            const isToday = date.toDateString() === today.toDateString()
+            const isToday = date.toDateString() === todayStr
             const isPast = date < today && !isToday
             const blockInfo = getDateBlockInfo(date)
             const isBlocked = blockInfo.isBlocked
@@ -423,18 +434,12 @@ export default function UnifiedCalendar({
             const isCheckOut = tempCheckOut === dateStr
             const isInRange = tempCheckIn && tempCheckOut && dateStr >= tempCheckIn && dateStr <= tempCheckOut
 
-            let price = 0
             const offerPrice = getOfferPriceForDate(date)
             const basePrice = getBasePriceForDate(date)
             const hasOfferPrice = offerPrice > 0 && offerPrice < basePrice
-            try {
-              price = getPriceForDate(date)
-            } catch {
-              price = 0 // Show 0 if there's an error - makes it obvious there's an issue
-            }
+            const price = hasOfferPrice ? offerPrice : basePrice
 
             // Check package-specific eligibility for Opal Villa
-            const isOpal = (villa?.name || "").trim().toLowerCase() === "opal villa"
             const dayOfWeek = date.getDay()
             let isPackageRestricted = false
             if (isOpal) {
@@ -550,7 +555,7 @@ export default function UnifiedCalendar({
                 )}
               </div>
             )
-          })}
+          })})()}
         </div>
       </div>
     )

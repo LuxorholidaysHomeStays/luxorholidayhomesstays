@@ -228,10 +228,8 @@ export default function MobileVillaDetailView({
     if (!el || !el.clientWidth) return;
     const nextIdx = Math.round(el.scrollLeft / el.clientWidth);
     const clamped = Math.max(0, Math.min(images.length - 1, nextIdx));
-    if (clamped !== activeSlide) {
-      setActiveSlide(clamped);
-    }
-  }, [images.length, activeSlide]);
+    setActiveSlide((prev) => (prev === clamped ? prev : clamped));
+  }, [images.length]);
 
   const scrollToSlide = useCallback((idx) => {
     setActiveSlide(idx);
