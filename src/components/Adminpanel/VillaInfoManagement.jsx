@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { friendlyErrorMessage, readError } from "../../utils/apiClient"
+import { useNavigate } from 'react-router-dom';
+import { fetchAllPages, friendlyErrorMessage, readError } from "../../utils/apiClient"
 import { formatTime12h } from "../../utils/time"
 import { API_BASE_URL } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
@@ -118,9 +119,7 @@ const VillaInfoManagement = () => {
         fetch(`${API_BASE_URL}/api/villas`, {
           headers: { 'Authorization': `Bearer ${authToken}`, 'Content-Type': 'application/json' },
         }),
-        fetch(`${API_BASE_URL}/api/admin/amenities?pageSize=100`, {
-          headers: { 'Authorization': `Bearer ${authToken}`, 'Content-Type': 'application/json' },
-        }),
+        fetchAllPages('/api/admin/amenities', 'amenities', authToken),
       ]);
       if (seq !== fetchSeqRef.current) return;
 
@@ -160,13 +159,9 @@ const VillaInfoManagement = () => {
       // Amenities only feed the Amenities tab; their failure must not blank
       // the villa-info list or the villa picker.
       try {
-        const amenitiesData = await parseResult(amenitiesResult, 'Failed to load amenities');
+        if (amenitiesResult.status === 'rejected') throw amenitiesResult.reason;
         if (seq !== fetchSeqRef.current) return;
-        setAmenities(
-          Array.isArray(amenitiesData.data) ? amenitiesData.data
-            : Array.isArray(amenitiesData.amenities) ? amenitiesData.amenities
-            : []
-        );
+        setAmenities(Array.isArray(amenitiesResult.value) ? amenitiesResult.value : []);
         setAmenitiesError(false);
       } catch {
         if (seq === fetchSeqRef.current) setAmenitiesError(true);
@@ -611,11 +606,15 @@ const VillaInfoManagement = () => {
                           className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-yellow-500"
                         >
                           <option value="">-- Select a Villa --</option>
-                          {villas.map((villa) => (
-                            <option key={villa.id || villa._id} value={villa.id || villa._id}>
-                              {villa.name}
-                            </option>
-                          ))}
+                          {villas.map((villa) => {
+                            const vid = String(villa.id || villa._id);
+                            const alreadyHas = villaInfos.some((vi) => String(vi.villaId) === vid);
+                            return (
+                              <option key={vid} value={vid} disabled={alreadyHas}>
+                                {villa.name}{alreadyHas ? ' (Already configured)' : ''}
+                              </option>
+                            );
+                          })}
                         </select>
                       </div>
                     )}
@@ -875,6 +874,9 @@ const VillaInfoManagement = () => {
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="text-sm text-gray-900">
                       {villaInfo.contactPhone || '—'}
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      {formatTime12h(villaInfo.checkIn) || '—'} – {formatTime12h(villaInfo.checkOut) || '—'}
                     </div>
                   </td>
                   <td className="px-6 py-4">

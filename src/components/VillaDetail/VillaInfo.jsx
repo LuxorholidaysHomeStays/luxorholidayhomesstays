@@ -3,6 +3,7 @@ import { friendlyErrorMessage, fetchVillasCached } from "../../utils/apiClient"
 import { formatTime12h } from "../../utils/time"
 import { fetchAllActiveOffers, lowestOfferAmountForDate } from "../../utils/offersApi"
 import { API_BASE_URL } from "../../config/api"
+import { useAuth } from "../../context/AuthContext"
 import { useServerRecovery } from "../../context/ServerStatusContext"
 import { villaCoverImage } from "../../utils/villaImageUtils"
 import {
@@ -138,6 +139,14 @@ function mapEmbedSrc(location, villaName) {
       return `https://maps.google.com/maps?q=${lat},${lng}&z=15&output=embed`
     }
   }
+  const decMatch = /(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/.exec(location?.coordinates || "")
+  if (decMatch) {
+    const lat = parseFloat(decMatch[1])
+    const lng = parseFloat(decMatch[2])
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      return `https://maps.google.com/maps?q=${lat},${lng}&z=15&output=embed`
+    }
+  }
 
   const query = [villaName, location?.address].filter(Boolean).join(", ")
   return `https://maps.google.com/maps?q=${encodeURIComponent(query)}&z=14&output=embed`
@@ -147,6 +156,8 @@ export default function VillaInfo({ villa }) {
   const [activeTab, setActiveTab] = useState("overview")
   const [showFullDescription, setShowFullDescription] = useState(false)
   const navigate = useNavigate()
+  const { isAuthenticated, authToken, logout } = useAuth()
+  const isLoggedIn = Boolean(isAuthenticated && (authToken || localStorage.getItem("authToken")))
 
   // Live VillaInfo row (description/address/times/map) — DB values win over
   // the hardcoded name-keyed maps below, which remain only as fallbacks.
@@ -302,7 +313,7 @@ export default function VillaInfo({ villa }) {
     e.preventDefault()
     setReviewError("")
     setReviewSuccess("")
-    const token = localStorage.getItem("authToken")
+    const token = authToken || localStorage.getItem("authToken")
     if (!token) {
       navigate("/sign-in", { state: { from: window.location.pathname } })
       return
@@ -318,6 +329,11 @@ export default function VillaInfo({ villa }) {
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ villaId: villa.id, rating: reviewRating, comment: reviewText.trim() }),
       })
+      if (res.status === 401) {
+        logout?.()
+        navigate("/sign-in", { state: { from: window.location.pathname } })
+        return
+      }
       const data = await res.json().catch(() => ({}))
       if (!res.ok || data.success === false) throw new Error(data.error || "Could not submit your review. Please try again.")
       setReviewText("")
@@ -394,7 +410,7 @@ export default function VillaInfo({ villa }) {
         </div>
 
         {/* Rating & Location */}
-        <div className="flex items-center gap-2 text-sm text-gray-700 pt-1">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700 pt-1">
           <div className="flex items-center gap-1">
             <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
             {/* Show the stored rating, or nothing. A hardcoded 4.7 made every
@@ -404,7 +420,7 @@ export default function VillaInfo({ villa }) {
           <span className="text-gray-400">·</span>
           <div className="flex items-center gap-1 text-gray-600">
             <MapPin className="w-3.5 h-3.5 text-gray-400" />
-            <span>{villa?.location || "Location on request"}</span>
+            <span>{effectiveAddress || villa?.location || "Location on request"}</span>
           </div>
           {(villaInfoData?.checkIn || villaInfoData?.checkOut) && (
             <div className="flex items-center gap-1 text-gray-600">
@@ -445,7 +461,7 @@ export default function VillaInfo({ villa }) {
       {(villa?.name || "").trim().toLowerCase() === "opal villa" && (
         <div className="space-y-4 pt-2">
           <hr className="border-gray-200" />
-          <h2 className="text-xl font-bold text-gray-900">Villa Opul Pricing & Packages</h2>
+          <h2 className="text-xl font-bold text-gray-900">Villa Opal Pricing & Packages</h2>
           
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="border border-gray-200 rounded-2xl p-4 bg-gray-50/70 space-y-2">
@@ -477,7 +493,7 @@ export default function VillaInfo({ villa }) {
               <span>Horizon Suite Add-On:</span>
               <span className="text-[#ca8a04]">₹25,000 / night</span>
             </div>
-            <p className="text-gray-600">Available exclusively with a full-villa reservation. Adds 2 additional guest capacity (up to 12 registered guests total).</p>
+            <p className="text-gray-600">Available exclusively with a full-villa reservation. Increases capacity by 2 guests (up to 12 guests total).</p>
           </div>
         </div>
       )}
@@ -599,43 +615,59 @@ export default function VillaInfo({ villa }) {
           </>
         )}
 
-        <form onSubmit={submitReview} className="border border-gray-200 rounded-xl p-4 space-y-3 bg-gray-50/60">
-          <h3 className="font-semibold text-sm text-gray-900">Write a Review</h3>
-          <div className="flex items-center gap-1" role="radiogroup" aria-label="Your rating">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button
-                key={n}
-                type="button"
-                role="radio"
-                aria-checked={reviewRating === n}
-                aria-label={`${n} star${n > 1 ? "s" : ""}`}
-                onClick={() => setReviewRating(n)}
-                className={reviewRating >= n ? "text-amber-500 text-2xl leading-none" : "text-gray-300 text-2xl leading-none"}
-              >
-                ★
-              </button>
-            ))}
+        {isLoggedIn ? (
+          <form onSubmit={submitReview} className="border border-gray-200 rounded-xl p-4 space-y-3 bg-gray-50/60">
+            <h3 className="font-semibold text-sm text-gray-900">Write a Review</h3>
+            <div className="flex items-center gap-1" role="radiogroup" aria-label="Your rating">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  role="radio"
+                  aria-checked={reviewRating === n}
+                  aria-label={`${n} star${n > 1 ? "s" : ""}`}
+                  onClick={() => setReviewRating(n)}
+                  className={reviewRating >= n ? "text-amber-500 text-2xl leading-none" : "text-gray-300 text-2xl leading-none"}
+                >
+                  ★
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={reviewText}
+              onChange={(e) => setReviewText(e.target.value)}
+              rows={3}
+              maxLength={1000}
+              placeholder="Share your experience at this villa…"
+              aria-label="Your review"
+              className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white"
+            />
+            {reviewError && <p className="text-sm text-red-600" role="alert">{reviewError}</p>}
+            {reviewSuccess && <p className="text-sm text-green-600" role="status">{reviewSuccess}</p>}
+            <button
+              type="submit"
+              disabled={reviewSubmitting}
+              className="px-5 py-2.5 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] text-white rounded-xl text-sm font-semibold transition-all hover:brightness-105 disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {reviewSubmitting ? "Submitting…" : "Submit Review"}
+            </button>
+            <p className="text-[11px] text-gray-400">Reviews require a booking for this villa. One review per guest per villa.</p>
+          </form>
+        ) : (
+          <div className="border border-gray-200 rounded-xl p-4 bg-gray-50/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h3 className="font-semibold text-sm text-gray-900">Want to share your experience?</h3>
+              <p className="text-xs text-gray-500 mt-0.5">Sign in to write a review for this villa.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/sign-in", { state: { from: window.location.pathname } })}
+              className="px-4 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#BFA181] text-white text-sm font-semibold shrink-0 transition-colors"
+            >
+              Sign in to write a review
+            </button>
           </div>
-          <textarea
-            value={reviewText}
-            onChange={(e) => setReviewText(e.target.value)}
-            rows={3}
-            maxLength={1000}
-            placeholder="Share your experience at this villa…"
-            aria-label="Your review"
-            className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white"
-          />
-          {reviewError && <p className="text-sm text-red-600" role="alert">{reviewError}</p>}
-          {reviewSuccess && <p className="text-sm text-green-600" role="status">{reviewSuccess}</p>}
-          <button
-            type="submit"
-            disabled={reviewSubmitting}
-            className="px-5 py-2.5 bg-gradient-to-r from-[#D4AF37] to-[#BFA181] text-white rounded-xl text-sm font-semibold transition-all hover:brightness-105 disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {reviewSubmitting ? "Submitting…" : "Submit Review"}
-          </button>
-          <p className="text-[11px] text-gray-400">Reviews require a booking for this villa. One review per guest per villa.</p>
-        </form>
+        )}
       </div>
 
       {/* Divider */}

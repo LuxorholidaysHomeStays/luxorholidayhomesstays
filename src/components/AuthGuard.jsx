@@ -1,3 +1,4 @@
+import Spinner from './Spinner'
 import React, { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
@@ -78,15 +79,6 @@ const AuthGuard = ({ children }) => {
     setRetryNonce((n) => n + 1);
   });
 
-  if (loading || isChecking) {
-    // Show a loading state while checking authentication
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="w-16 h-16 border-t-4 border-b-4 border-yellow-600 rounded-full animate-spin"></div>
-      </div>
-    );
-  }
-  
   if (unreachable) {
     return (
       <div className="flex items-center justify-center min-h-screen px-4">
@@ -104,6 +96,20 @@ const AuthGuard = ({ children }) => {
           </button>
         </div>
       </div>
+    );
+  }
+
+  // Optimistically render protected pages when a cached session token exists:
+  // AuthContext still refreshes /api/users/profile in the background, and any
+  // invalid token is cleared + redirected by refreshAuthStatus / the global
+  // 401 handler. Waiting for that network round-trip left every user page
+  // behind a blank full-screen spinner on mobile (~1-3s on remote DB).
+  const hasCachedSession = Boolean(localStorage.getItem("authToken")) && isAuthenticated;
+
+  if ((loading || isChecking) && !hasCachedSession) {
+    // Show a loading state while checking authentication
+    return (
+      <Spinner fullHeight />
     );
   }
 

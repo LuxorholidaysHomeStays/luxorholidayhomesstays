@@ -117,7 +117,27 @@ async function parseBody(response) {
   return text ? { text } : null
 }
 
-export async function api(path, options = {}) {
+// In-flight GET dedupe: multiple components (and dev double-effects) can
+// request the same endpoint on one load. Sharing the in-flight promise avoids
+// duplicate backend/DB work without caching stale data (entry is removed as
+// soon as it settles). Route-return speed comes from the SWR snapshots below.
+const getInFlight = new Map();
+
+export function api(path, options = {}) {
+  const method = options.method || 'GET'
+  if (method !== 'GET' || options.signal) return apiInternal(path, options)
+  const auth = options.auth !== false
+  const key = `${path}|${auth ? getToken() : 'anon'}`
+  const existing = getInFlight.get(key)
+  if (existing) return existing
+  const tracked = apiInternal(path, options).finally(() => {
+    if (getInFlight.get(key) === tracked) getInFlight.delete(key)
+  })
+  getInFlight.set(key, tracked)
+  return tracked
+}
+
+async function apiInternal(path, options = {}) {
   const {
     method = 'GET',
     body,
@@ -150,6 +170,7 @@ export async function api(path, options = {}) {
       headers: requestHeaders,
       body: sendBody ? JSON.stringify(body) : undefined,
       credentials: 'include',
+      cache: 'no-store',
       signal,
     })
   } catch (networkError) {
@@ -203,21 +224,43 @@ export async function checkApiHealth({ timeoutMs = 5000 } = {}) {
 // in flight and reused for 30s; cleared on failure so a retry can run, and
 // force=true (server-recovery refetches) bypasses the TTL entirely.
 let villasCache = null; // { at: number, promise: Promise }
+let lastVillasData = null; // In-memory SWR snapshot (clears on hard reload)
+let lastVillasAt = 0;
 const VILLAS_CACHE_TTL_MS = 30000;
+
+export function getCachedVillas() {
+  if (!lastVillasData) return null;
+  const list = Array.isArray(lastVillasData)
+    ? lastVillasData
+    : lastVillasData?.villas || lastVillasData?.data || [];
+  return Array.isArray(list) ? list : null;
+}
+
 export function invalidateVillasCache() {
   villasCache = null;
+  lastVillasData = null;
+  lastVillasAt = 0;
 }
 
 export function fetchVillasCached(force = false) {
+  const isFresh = lastVillasData && Date.now() - lastVillasAt < VILLAS_CACHE_TTL_MS;
+  if (!force && isFresh) {
+    return Promise.resolve(lastVillasData);
+  }
   if (force || !villasCache || Date.now() - villasCache.at > VILLAS_CACHE_TTL_MS) {
-    const promise = fetch(`${API_BASE_URL}/api/villas`)
+    const promise = fetch(`${API_BASE_URL}/api/villas`, { cache: 'no-store' })
       .then((r) => {
         if (!r.ok) throw new Error(`Failed to load villas (${r.status})`);
         return r.json();
       })
-      .catch((e) => {
+      .then((data) => {
+        lastVillasData = data;
+        lastVillasAt = Date.now();
+        return data;
+      })
+      .catch((err) => {
         if (villasCache && villasCache.promise === promise) villasCache = null;
-        throw e;
+        throw err;
       });
     villasCache = { at: Date.now(), promise };
   }
@@ -236,6 +279,8 @@ export async function fetchAllPages(endpoint, key, token, pageSize = 100) {
   while (hasMore && page <= 50) {
     const sep = endpoint.includes('?') ? '&' : '?'
     const res = await fetch(`${API_BASE_URL}${endpoint}${sep}page=${page}&pageSize=${pageSize}`, {
+      credentials: 'include',
+      cache: 'no-store',
       headers: {
         Authorization: `Bearer ${token || getToken()}`,
         'Content-Type': 'application/json',
@@ -255,4 +300,41 @@ export async function fetchAllPages(endpoint, key, token, pageSize = 100) {
     page += 1
   }
   return all
+}
+
+// Short-lived in-memory cache for /api/quote so switching Step 1 <-> Step 2
+// or re-selecting dates returns instantaneously without waiting on the backend.
+const quoteCache = new Map(); // key -> { at: number, promise: Promise }
+const QUOTE_CACHE_TTL_MS = 0; // In-flight deduplication only so DB price changes always reflect live
+
+export function invalidateQuoteCache() {
+  quoteCache.clear();
+}
+
+export function fetchQuoteCached(payload, force = false) {
+  const key = JSON.stringify({
+    villaId: String(payload?.villaId || ''),
+    checkIn: String(payload?.checkIn || ''),
+    checkOut: String(payload?.checkOut || ''),
+    package: String(payload?.package || ''),
+    includeHorizonSuite: Boolean(payload?.includeHorizonSuite),
+  });
+  const entry = quoteCache.get(key);
+  if (!force && entry && Date.now() - entry.at < QUOTE_CACHE_TTL_MS) {
+    return entry.promise;
+  }
+  const promise = api('/api/quote', {
+    method: 'POST',
+    auth: false,
+    body: payload,
+  }).finally(() => {
+    if (quoteCache.get(key)?.promise === promise) quoteCache.delete(key);
+  });
+  quoteCache.set(key, { at: Date.now(), promise });
+  // Bound cache size
+  if (quoteCache.size > 40) {
+    const oldestKey = quoteCache.keys().next().value;
+    if (oldestKey) quoteCache.delete(oldestKey);
+  }
+  return promise;
 }

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { API_BASE_URL, requireApiBaseUrl } from "../config/api";
-import { getRateLimitMessage, onUnauthorized } from "../utils/apiClient";
+import { getRateLimitMessage, onUnauthorized, invalidateQuoteCache } from "../utils/apiClient";
 
 const AuthContext = createContext();
 
@@ -282,6 +282,10 @@ export const AuthProvider = ({ children }) => {
       } catch { /* storage unavailable */ }
       sessionStorage.removeItem("redirectAfterLogin");
       sessionStorage.removeItem("razorpayVerifyContext");
+      invalidateQuoteCache();
+      try {
+        window.dispatchEvent(new Event("luxor:auth-clear"));
+      } catch { /* ignore in non-browser envs */ }
       setAuthToken(null);
       setUserData(null);
       setIsAuthenticated(false);

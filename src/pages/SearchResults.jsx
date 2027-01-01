@@ -1,3 +1,4 @@
+import Spinner from '../components/Spinner'
 import { useState, useEffect, useRef, useCallback } from "react"
 import { useLocation, Link } from "react-router-dom"
 import { motion } from "framer-motion"
@@ -5,6 +6,7 @@ import { FaMapMarkerAlt, FaRegCalendar, FaSwimmingPool, FaWifi, FaStar, FaUsers,
 import { MdOutlineBeachAccess, MdHotTub } from "react-icons/md"
 import { LuChefHat } from "react-icons/lu"
 import { API_BASE_URL } from "../config/api"
+import { fetchVillasCached } from "../utils/apiClient"
 import { withCoverFirst, storageThumbUrl } from "../utils/villaImageUtils"
 import { fetchAllActiveOffers, lowestOfferAmountForDate } from "../utils/offersApi"
 import { useServerRecovery } from "../context/ServerStatusContext"
@@ -139,8 +141,8 @@ const SearchResults = () => {
         // Villas and availability are independent — fetch them in parallel.
         // An availability request failure (network or non-OK) must not hide
         // the villas: it degrades to the "Availability unknown" state.
-        const [villaRes, bookingRes] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/villas`, { signal: controller.signal }),
+        const [villaData, bookingRes] = await Promise.all([
+          fetchVillasCached(),
           checkIn && checkOut
             ? fetch(`${API_BASE_URL}/api/bookings/search?checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`, { signal: controller.signal })
                 .catch((err) => {
@@ -150,11 +152,7 @@ const SearchResults = () => {
             : Promise.resolve(null),
         ])
         if (seq !== requestSeqRef.current) return // stale response; a newer fetch owns the UI
-        if (!villaRes.ok) {
-          throw new Error(`Failed to fetch villas (${villaRes.status})`)
-        }
-        const villaData = await villaRes.json()
-        const rawList = Array.isArray(villaData) ? villaData : (villaData.villas || villaData.data || [])
+        const rawList = Array.isArray(villaData) ? villaData : (villaData?.villas || villaData?.data || [])
 
         let filteredList = rawList
         if (destination && destination.trim()) {
@@ -367,12 +365,8 @@ const SearchResults = () => {
       {/* Main Content */}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8" ref={resultsRef}>
         {loading ? (
-          <div className="flex flex-col justify-center items-center py-20 sm:py-32" role="status" aria-live="polite">
-            <div className="relative">
-              <div className="animate-spin rounded-full h-16 w-16 sm:h-20 sm:w-20 border-4 border-yellow-100"></div>
-              <div className="absolute top-0 left-0 h-16 w-16 sm:h-20 sm:w-20 border-t-4 border-yellow-600 rounded-full animate-spin"></div>
-            </div>
-            <p className="mt-6 text-gray-600 font-light text-base sm:text-lg">Discovering your perfect villa...</p>
+          <div className="flex justify-center items-center py-16">
+            <Spinner />
           </div>
         ) : error && villas.length === 0 ? (
           <motion.div 

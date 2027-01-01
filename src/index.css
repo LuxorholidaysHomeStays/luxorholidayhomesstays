@@ -1861,3 +1861,72 @@ section.bg-white {
 /* Hide horizontal scrollbars for mobile swipe rails */
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Mobile Luxor Design System (keeps desktop unchanged) */
+@media (max-width: 767px) {
+  body {
+    background-color: #FAF8F5;
+    font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+  }
+  button, a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Frosted glass & bottom-sheet utilities for mobile District-style UI */
+.luxor-glass {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 8px 28px rgba(26, 26, 26, 0.06);
+}
+
+.luxor-glass-strong {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(235, 226, 206, 0.9);
+  box-shadow: 0 12px 34px rgba(26, 26, 26, 0.09);
+}
+
+.luxor-glass-dark {
+  background: rgba(26, 26, 26, 0.78);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+}
+
+@keyframes luxorSheetUp {
+  from {
+    transform: translateY(100%);
+    opacity: 0.85;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: luxorSheetUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes luxorSlideInLeft {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.animate-slide-in-left {
+  animation: luxorSlideInLeft 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Keep the floating WhatsApp FAB from covering the booking sheet/modal actions */
+body.booking-modal-open .whatsapp-button {
+  display: none !important;
+}

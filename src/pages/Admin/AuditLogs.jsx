@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { friendlyErrorMessage } from "../../utils/apiClient"
 import { API_BASE_URL } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
@@ -17,7 +18,7 @@ const ACTIONS = [
   'blocked_date.create', 'blocked_date.delete',
   'booking.manual_create', 'booking.status_update',
   'cancel_request.process',
-  'newsletter.create', 'newsletter.update', 'newsletter.delete', 'newsletter.export', 'newsletter.send',
+  'newsletter.create', 'newsletter.reactivate', 'newsletter.update', 'newsletter.delete', 'newsletter.export', 'newsletter.send',
   'offer.create', 'offer.update', 'offer.delete', 'offer.toggle_status',
   'user.create', 'user.update', 'user.delete',
   'villa.create', 'villa.update', 'villa.delete', 'villa.images_update', 'villa.image_delete',
@@ -75,7 +76,8 @@ const AuditLogs = () => {
   const [reloadKey, setReloadKey] = useState(0);
   const [expandedId, setExpandedId] = useState(null);
   const fetchSeqRef = useRef(0);
-  const { authToken } = useAuth();
+  const { authToken, logout } = useAuth();
+  const navigate = useNavigate();
 
   // Consistent 12-hour AM/PM timestamp, same style as Bookings' Booking Date.
   const formatWhen = (value) => {
@@ -107,9 +109,12 @@ const AuditLogs = () => {
       const data = await res.json().catch(() => ({}));
       if (seq !== fetchSeqRef.current) return; // stale response; a newer fetch owns the UI
       if (!res.ok) {
-        throw new Error(res.status === 401
-          ? 'Your session has expired. Please sign in again.'
-          : (data.error || data.message || `Failed to load audit logs (${res.status})`));
+        if (res.status === 401) {
+          await logout?.();
+          navigate('/sign-in', { replace: true });
+          return;
+        }
+        throw new Error(data.error || data.message || `Failed to load audit logs (${res.status})`);
       }
       const rows = Array.isArray(data.auditLogs) ? data.auditLogs : [];
       setLogs(rows);

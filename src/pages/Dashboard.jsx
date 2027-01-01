@@ -5,20 +5,15 @@ import { useServerRecovery } from "../context/ServerStatusContext"
 import { getVillaImage } from "../utils/villaImages"
 import { fetchAllPages } from "../utils/apiClient"
 import {
-  HomeIcon,
   BuildingOfficeIcon,
   CalendarDaysIcon,
   UsersIcon,
   CurrencyRupeeIcon,
-  ArrowUpIcon,
-  ArrowDownIcon,
-  CreditCardIcon,
   ClockIcon,
   CheckCircleIcon,
   XCircleIcon,
 } from "@heroicons/react/24/outline"
 import { Link } from "react-router-dom"
-import { Tab } from '@headlessui/react';
 import { 
   Chart as ChartJS, 
   ArcElement, 
@@ -120,7 +115,8 @@ const Dashboard = () => {
       last90Days.setDate(today.getDate() - 90);
       const thisYearStart = new Date(now.getFullYear(), 0, 1);
       const lastYearStart = new Date(now.getFullYear() - 1, 0, 1);
-      const lastYearEnd = new Date(now.getFullYear() - 1, 11, 31);
+      const currentYear = now.getFullYear();
+      const nowMs = now.getTime();
 
       // Calculate revenue for different time periods
       let todayRevenue = 0;
@@ -152,34 +148,45 @@ const Dashboard = () => {
       // Initialize villa booking counts
       const villaBookingCounts = {};
 
+      let activeBookingsCount = 0;
+
       if (Array.isArray(bookingsList)) {
         bookingsList.forEach(booking => {
-          const bookingDate = new Date(booking.bookingDate || booking.createdAt);
-          // Revenue counts only confirmed/completed bookings — cancelled
-          // and pending amounts are not earned revenue.
-          const amount = (booking.status === "confirmed" || booking.status === "completed")
-            ? (booking.totalAmount || 0)
-            : 0;
-          
-          // Count booking statuses
-          if (booking.status in bookingStatusCounts) {
+          const bookingDate = new Date(booking.createdAt || booking.checkIn);
+          const isExpiredPending =
+            booking.status === "pending" &&
+            !booking.isPaid &&
+            booking.expiresAt &&
+            Date.parse(booking.expiresAt) <= nowMs;
+          const isExcluded = booking.status === "cancelled" || booking.status === "expired" || isExpiredPending;
+          const isPaidBooking = Boolean(booking.isPaid || booking.paymentStatus === "paid");
+
+          // Revenue counts only paid confirmed/completed bookings
+          const amount =
+            (booking.status === "confirmed" || booking.status === "completed") && isPaidBooking
+              ? (booking.totalAmount || 0)
+              : 0;
+
+          if (isExpiredPending) {
+            bookingStatusCounts.expired++;
+          } else if (booking.status in bookingStatusCounts) {
             bookingStatusCounts[booking.status]++;
           }
-          
+
+          if (!isExcluded) {
+            activeBookingsCount++;
+          }
+
           // Track revenue by villa
           if (booking.villaName) {
-            if (!revenueByVillaData[booking.villaName]) {
-              revenueByVillaData[booking.villaName] = 0;
+            if (amount > 0) {
+              revenueByVillaData[booking.villaName] = (revenueByVillaData[booking.villaName] || 0) + amount;
             }
-            revenueByVillaData[booking.villaName] += amount;
-            
-            // Track booking days for each villa
+
             if (!villaBookingDays[booking.villaName]) {
               villaBookingDays[booking.villaName] = 0;
             }
-            
-            // Calculate days booked (confirmed/completed stays only, matching
-            // the revenue definition above — pending holds aren't occupancy)
+
             if (booking.status === 'confirmed' || booking.status === 'completed') {
               const checkIn = new Date(booking.checkIn);
               const checkOut = new Date(booking.checkOut);
@@ -189,14 +196,14 @@ const Dashboard = () => {
               }
             }
           }
-          
-          // Count bookings by villa
-          if (booking.villaName) {
+
+          // Count active bookings by villa (exclude cancelled & expired holds)
+          if (booking.villaName && !isExcluded) {
             villaBookingCounts[booking.villaName] = (villaBookingCounts[booking.villaName] || 0) + 1;
           }
-          
-          // Track monthly bookings
-          if (!Number.isNaN(bookingDate.getTime())) {
+
+          // Track current-year monthly active bookings
+          if (!isExcluded && !Number.isNaN(bookingDate.getTime()) && bookingDate.getFullYear() === currentYear) {
             const monthName = months[bookingDate.getMonth()];
             monthlyBookings[monthName]++;
           }
@@ -266,7 +273,7 @@ const Dashboard = () => {
 
       setStats({
         totalVillas: Array.isArray(villasList) ? villasList.length : 0,
-        totalBookings: Array.isArray(bookingsList) ? bookingsList.length : 0,
+        totalBookings: activeBookingsCount,
         totalUsers: usersCount,
         totalRevenue,
         recentBookings: Array.isArray(bookingsList)
@@ -436,6 +443,7 @@ const Dashboard = () => {
 
   // Prepare data for villa revenue bar chart (highest earners first)
   const topVillasByRevenue = Object.entries(revenueByVilla)
+    .filter(([, amount]) => amount > 0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5);
   const villaRevenueData = {
@@ -660,7 +668,7 @@ const Dashboard = () => {
             <div className="px-6 py-4 border-b border-gray-200">
               <h2 className="text-lg font-semibold text-gray-800">Villa Booking Distribution</h2>
             </div>
-            <div className="p-4 h-80">
+            <div className="p-4 h-96 sm:h-80">
               <ErrorBoundary title="Villa Booking Distribution Chart">
                 <Pie 
                   role="img"
@@ -671,22 +679,32 @@ const Dashboard = () => {
                       {
                         data: Object.values(bookingsByVilla),
                         backgroundColor: [
-                          'rgba(59, 130, 246, 0.7)',   // Blue
-                          'rgba(16, 185, 129, 0.7)',   // Green
-                          'rgba(245, 158, 11, 0.7)',   // Amber
-                          'rgba(99, 102, 241, 0.7)',   // Indigo
-                          'rgba(236, 72, 153, 0.7)',   // Pink
-                          'rgba(139, 92, 246, 0.7)',   // Purple
-                          'rgba(220, 38, 38, 0.7)',    // Red
+                          'rgba(59, 130, 246, 0.75)',
+                          'rgba(16, 185, 129, 0.75)',
+                          'rgba(245, 158, 11, 0.75)',
+                          'rgba(99, 102, 241, 0.75)',
+                          'rgba(236, 72, 153, 0.75)',
+                          'rgba(139, 92, 246, 0.75)',
+                          'rgba(220, 38, 38, 0.75)',
+                          'rgba(20, 184, 166, 0.75)',
+                          'rgba(234, 88, 12, 0.75)',
+                          'rgba(14, 165, 233, 0.75)',
+                          'rgba(132, 204, 22, 0.75)',
+                          'rgba(168, 85, 247, 0.75)',
                         ],
                         borderColor: [
-                          'rgba(59, 130, 246, 1)',     // Blue
-                          'rgba(16, 185, 129, 1)',     // Green
-                          'rgba(245, 158, 11, 1)',     // Amber
-                          'rgba(99, 102, 241, 1)',     // Indigo
-                          'rgba(236, 72, 153, 1)',     // Pink
-                          'rgba(139, 92, 246, 1)',     // Purple
-                          'rgba(220, 38, 38, 1)',      // Red
+                          'rgba(59, 130, 246, 1)',
+                          'rgba(16, 185, 129, 1)',
+                          'rgba(245, 158, 11, 1)',
+                          'rgba(99, 102, 241, 1)',
+                          'rgba(236, 72, 153, 1)',
+                          'rgba(139, 92, 246, 1)',
+                          'rgba(220, 38, 38, 1)',
+                          'rgba(20, 184, 166, 1)',
+                          'rgba(234, 88, 12, 1)',
+                          'rgba(14, 165, 233, 1)',
+                          'rgba(132, 204, 22, 1)',
+                          'rgba(168, 85, 247, 1)',
                         ],
                         borderWidth: 1,
                       },

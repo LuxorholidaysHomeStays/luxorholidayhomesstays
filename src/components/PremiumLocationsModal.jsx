@@ -128,7 +128,7 @@ const PremiumLocationsModal = ({ isOpen, onClose, navigate, clickPosition = null
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
-    fetchVillasCached(true)
+    fetchVillasCached()
       .then((data) => {
         if (cancelled) return;
         const list = Array.isArray(data) ? data : (data.villas || data.data || []);

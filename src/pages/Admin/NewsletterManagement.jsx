@@ -339,9 +339,15 @@ const NewsletterManagement = () => {
     setExporting(true);
     try {
       const token = getToken();
+      if (!token) {
+        addToast({ type: 'error', message: 'Your session has expired. Please sign in again.' });
+        redirectToSignIn();
+        return;
+      }
       const response = await fetch(`${API_BASE_URL}/api/admin/newsletter/export`, {
+        credentials: 'include',
         headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
+          Authorization: `Bearer ${token}`
         }
       });
       if (response.status === 401) {
@@ -623,7 +629,7 @@ const NewsletterManagement = () => {
                 <p role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">{addError}</p>
               )}
 
-              <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200">
+              <div className="flex flex-wrap justify-end gap-2 sm:gap-3 pt-4 border-t border-gray-200">
                 <button
                   type="button"
                   disabled={addingSubscriber}
@@ -765,7 +771,7 @@ const NewsletterManagement = () => {
                 </div>
               )}
 
-              <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200">
+              <div className="flex flex-wrap justify-end gap-2 sm:gap-3 pt-4 border-t border-gray-200">
                 <button
                   type="button"
                   onClick={() => { setShowCampaignForm(false); setShowSendConfirm(false); setCampaignError(''); }}
@@ -859,9 +865,10 @@ const NewsletterManagement = () => {
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg shadow">
-          <p className="lg:hidden px-4 py-2 text-xs text-gray-400 whitespace-nowrap">Swipe the table sideways to see all columns →</p>
-          <table className="min-w-[960px] w-full divide-y divide-gray-200">
+        <>
+          <p className="lg:hidden px-1 pb-2 text-xs text-gray-400">Swipe the table sideways to see all columns →</p>
+          <div className="overflow-x-auto rounded-lg shadow">
+            <table className="min-w-[960px] w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
@@ -934,7 +941,7 @@ const NewsletterManagement = () => {
                         onClick={() => handleDeleteSubscriber(subscriberId, subscriber.email)}
                         aria-label={`Delete subscriber ${subscriber.email || ''}`}
                         title="Delete subscriber"
-                        className="text-red-600 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="p-2 text-red-600 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <TrashIcon className="h-5 w-5" />
                       </button>
@@ -944,7 +951,8 @@ const NewsletterManagement = () => {
               })}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
 
       {!loading && !loadError && <PaginationControls {...pagination} onPageChange={setPage} />}

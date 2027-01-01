@@ -1,5 +1,6 @@
+import Spinner from '../components/Spinner'
 import { useState, useEffect, useRef } from "react"
-import { friendlyErrorMessage } from "../utils/apiClient"
+import { friendlyErrorMessage, getCachedVillas } from "../utils/apiClient"
 import { useNavigate, useParams, useLocation } from "react-router-dom"
 import { toast } from "../utils/toast"
 import { X, MapPin, Users, Bed, Bath, Star, Heart, Share, ArrowLeft, ChevronRight } from "lucide-react"
@@ -8,7 +9,8 @@ import { X, MapPin, Users, Bed, Bath, Star, Heart, Share, ArrowLeft, ChevronRigh
 import VillaGallery from "../components/VillaDetail/villagallery"
 import VillaInfo from "../components/VillaDetail/VillaInfo.jsx"
 import BookingForm from "../components/VillaDetail/booking-form.jsx"
-import axios from "axios"
+import MobileBookingForm from "../components/VillaDetail/MobileBookingForm.jsx"
+import MobileVillaDetailView from "../components/MobileVillaDetailView"
 
 // Import existing dependencies
 import { useAuth } from "../context/AuthContext"
@@ -17,6 +19,25 @@ import { getBestMatchingVillaImages, withCoverFirst } from "../utils/villaImageU
 import { fetchVillaOffers, lowestOfferAmountForDate } from "../utils/offersApi"
 import { useServerRecovery } from "../context/ServerStatusContext"
 
+const villaDetailSwrCache = new Map(); // id -> transformedVilla
+const villaBlockedSwrCache = new Map(); // villaId -> blockedDates[]
+if (typeof window !== "undefined") {
+  window.addEventListener("luxor:auth-clear", () => {
+    villaDetailSwrCache.clear();
+    villaBlockedSwrCache.clear();
+  });
+}
+
+function lookupCachedVilla(id) {
+  if (!id) return null;
+  const hit = villaDetailSwrCache.get(String(id));
+  if (hit) return hit;
+  const list = getCachedVillas();
+  if (!list) return null;
+  const found = list.find((v) => String(v.id || v._id || "") === String(id));
+  return found || null;
+}
+
 export default function VillaDetails() {
   const { id } = useParams()
   const location = useLocation()
@@ -24,7 +45,8 @@ export default function VillaDetails() {
   const { userData, authToken } = useAuth()
   const isSignedIn = !!authToken && !!userData
 
-  const [villa, setVilla] = useState(location.state?.villa || null)
+  const initialVilla = location.state?.villa || lookupCachedVilla(id);
+  const [villa, setVilla] = useState(initialVilla)
   const [villaOffers, setVillaOffers] = useState([])
   const [offersError, setOffersError] = useState(false)
   const offersReloadRef = useRef(null)
@@ -47,7 +69,7 @@ export default function VillaDetails() {
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
     return lowestOfferAmountForDate(villaOffers, villa.name, today)
   })()
-  const [loading, setLoading] = useState(!location.state?.villa)
+  const [loading, setLoading] = useState(!initialVilla)
   const [error, setError] = useState(null)
   const [notFound, setNotFound] = useState(false)
   // Refetch villa data, offers and blocked dates automatically when the
@@ -59,8 +81,7 @@ export default function VillaDetails() {
     const vid = villaRef.current?._id || villaRef.current?.id
     if (vid) fetchBlockedDates(vid, true)
   })
-  const [isSaved, setIsSaved] = useState(false)
-  const [blockedDates, setBlockedDates] = useState([])
+  const [blockedDates, setBlockedDates] = useState(() => villaBlockedSwrCache.get(String(initialVilla?._id || initialVilla?.id || id || "")) || [])
   const [blockedDatesError, setBlockedDatesError] = useState(false)
   const blockedFetchRef = useRef({ villaId: null, at: 0 })
 
@@ -70,93 +91,41 @@ export default function VillaDetails() {
   const [children, setChildren] = useState(0)
   const [infants, setInfants] = useState(0)
   const [showBookingModal, setShowBookingModal] = useState(false)
+  const [isMobileView, setIsMobileView] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches
+  )
 
-
-  // Function to check if villa is in user's favorites
-  const checkIfVillaIsSaved = async () => {
-    if (!isSignedIn || !authToken) return;
-
-    try {
-      const response = await axios.get(`${API_BASE_URL}/api/users/favorites`, {
-        headers: {
-          Authorization: `Bearer ${authToken}`
-        }
-      });
-
-      if (response.data && response.data.success) {
-        const favorites = response.data.favorites || [];
-        const villaId = String(villa._id || villa.id || "");
-        const isFavorite = favorites.some((fav) =>
-          String(fav.villaId || fav.villa_id || "") === villaId
-        );
-        setIsSaved(isFavorite);
-      }
-    } catch {
-      // An expired session (or a transient failure) must not break the page —
-      // the Save button simply stays in its default state.
-    }
-  };
-
-  const savedBusyRef = useRef(false)
-
-  // Function to toggle save/unsave villa
-  const handleSaveVilla = async () => {
-    if (savedBusyRef.current) return
-    if (!isSignedIn) {
-      toast.info("Please log in to save this villa to your favorites.");
-      navigate("/sign-in?redirect=" + encodeURIComponent(window.location.pathname));
-      return;
-    }
-
-    savedBusyRef.current = true
-    try {
-      if (isSaved) {
-        // Remove from favorites
-        await axios.delete(`${API_BASE_URL}/api/users/favorites/${villa._id || villa.id}`, {
-          headers: {
-            Authorization: `Bearer ${authToken}`
-          }
-        });
-
-        setIsSaved(false);
-        toast.success("Villa removed from your favorites.");
-      } else {
-        // Add to favorites
-        await axios.post(`${API_BASE_URL}/api/users/favorites`, {
-          villaId: villa._id || villa.id,
-          villaName: villa.name,
-          villaLocation: villa.location,
-          villaPrice: villa.price,
-          villaImage: villa.images && villa.images.length > 0 ? villa.images[0] : null
-        }, {
-          headers: {
-            Authorization: `Bearer ${authToken}`
-          }
-        });
-
-        setIsSaved(true);
-        toast.success("Villa added to your favorites!");
-      }
-    } catch (error) {
-      if (error?.response?.status === 401) {
-        toast.error("Your session has expired. Please sign in again.");
-        navigate("/sign-in?redirect=" + encodeURIComponent(window.location.pathname));
-        return;
-      }
-      toast.error("There was a problem updating your favorites. Please try again.");
-    } finally {
-      savedBusyRef.current = false
-    }
-  };
-
-  // When user signs in, check if villa is saved
   useEffect(() => {
-    if (isSignedIn && authToken) {
-      if (villa && (villa._id || villa.id)) {
-        checkIfVillaIsSaved();
+    const mq = window.matchMedia("(max-width: 767px)")
+    const onChange = (e) => setIsMobileView(e.matches)
+    mq.addEventListener?.("change", onChange)
+    return () => mq.removeEventListener?.("change", onChange)
+  }, [])
+
+
+  const handleShare = async () => {
+    const shareData = {
+      title: `${villa?.name || "Luxor Villa"} - Luxor Holiday Home Stays`,
+      text: `Check out ${villa?.name || "this luxury villa"} in ${villa?.location || "ECR, Chennai"}! Starting from ₹${villa?.price?.toLocaleString() || ""}/night.`,
+      url: window.location.href,
+    };
+    let canShare = false;
+    try { canShare = Boolean(navigator.share && navigator.canShare && navigator.canShare(shareData)); } catch { canShare = false; }
+    if (canShare) {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err) {
+        if (err.name === "AbortError") return;
       }
     }
-  }, [isSignedIn, authToken, villa]);
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      toast.success("Villa link copied to clipboard!");
+    } catch {
+      toast.info("Share URL: " + window.location.href);
+    }
+  };
 
   const villaRef = useRef(null)
 
@@ -212,6 +181,8 @@ export default function VillaDetails() {
       }
 
       villaRef.current = transformedVilla
+      villaDetailSwrCache.set(String(id), transformedVilla);
+      villaDetailSwrCache.set(String(transformedVilla.id || transformedVilla._id || id), transformedVilla);
       setVilla(transformedVilla)
       setError(null)
       setNotFound(false)
@@ -245,7 +216,9 @@ export default function VillaDetails() {
         const data = await response.json()
         blockedErrorToastedRef.current = false
         setBlockedDatesError(false)
-        setBlockedDates(data.blockedDates || [])
+        const nextBlocked = data.blockedDates || [];
+        villaBlockedSwrCache.set(String(villaId), nextBlocked);
+        setBlockedDates(nextBlocked)
       } else {
         setBlockedDates([])
         setBlockedDatesError(true)
@@ -373,26 +346,17 @@ export default function VillaDetails() {
     window.addEventListener("keydown", onKey)
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
+    document.body.classList.add("booking-modal-open")
     return () => {
       window.removeEventListener("keydown", onKey)
       document.body.style.overflow = prevOverflow
+      document.body.classList.remove("booking-modal-open")
     }
   }, [showBookingModal])
 
   // Loading state
   if (loading) {
-    return (
-      <div className="flex justify-center items-center h-screen bg-gradient-to-br from-[#D4AF37]/10 to-[#BFA181]/10">
-        <div className="text-center p-8 rounded-3xl bg-white border border-gray-200">
-          <div className="relative mx-auto mb-8 w-24 h-24">
-            <div className="absolute inset-0 rounded-full border-t-4 border-b-4 border-[#D4AF37] animate-spin" />
-            <div className="absolute inset-2 rounded-full border-r-4 border-l-4 border-[#BFA181]/30 animate-ping opacity-60" />
-          </div>
-          <p className="text-2xl text-gray-700 mb-2 font-bold">Loading Villa</p>
-          <p className="text-gray-500">Fetching details for your dream stay...</p>
-        </div>
-      </div>
-    )
+    return <Spinner fullHeight />
   }
 
 
@@ -437,7 +401,20 @@ export default function VillaDetails() {
 
   // Main render
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-[#FAF8F5] md:bg-gray-50">
+      {/* Mobile-only Villa Details layout matching reference design */}
+      {isMobileView && (
+      <MobileVillaDetailView
+        villa={villa}
+        offerPriceProp={headerOfferPrice}
+        onShare={handleShare}
+        onBookNow={() => setShowBookingModal(true)}
+      />
+      )}
+
+      {/* Desktop Villa Details layout (untouched) */}
+      {!isMobileView && (
+      <div className="block">
       {/* Villa Header Banner - Sits naturally below Navbar */}
       <div className="w-full bg-gray-900 border-b border-gray-800" inert={showBookingModal}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 md:py-5">
@@ -467,15 +444,6 @@ export default function VillaDetails() {
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSaveVilla}
-                aria-label={isSaved ? "Remove from favorites" : "Save to favorites"}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 transition-all duration-200 text-sm cursor-pointer"
-              >
-                <Heart className={isSaved ? "h-4 w-4 text-red-500 fill-red-500" : "h-4 w-4 text-[#D4AF37]"} />
-                <span className="font-medium text-white hidden sm:inline">{isSaved ? "Saved" : "Save"}</span>
-              </button>
               <button
                 className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 transition-all duration-200 text-sm cursor-pointer"
                 onClick={async () => {
@@ -634,26 +602,57 @@ export default function VillaDetails() {
             />
           </div>
         </div>
+      </div>
 
-        {/* Booking Form Modal */}
-        {showBookingModal && (
-          <div role="dialog" aria-modal="true" aria-label="Booking form" className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
-            <div
-              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+      </div>
+      )}
+      {/* Booking Form Modal */}
+      {showBookingModal && (
+        <div role="dialog" aria-modal="true" aria-label="Booking form" className="fixed inset-0 z-[100] flex items-end md:items-center justify-center p-0 md:p-4">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+            onClick={() => setShowBookingModal(false)}
+          ></div>
+          <div className="relative z-10 w-full md:max-w-xl max-h-[78dvh] md:max-h-[92vh] overflow-hidden md:overflow-y-auto bg-white rounded-t-[28px] md:rounded-2xl shadow-2xl p-0 animate-sheet-up md:animate-none">
+            {/* Close button (desktop; mobile sheet has its own) */}
+            <button
+              type="button"
               onClick={() => setShowBookingModal(false)}
-            ></div>
-            <div className="relative z-10 w-full max-w-xl animate-fadeIn">
-              {/* Close button */}
-              <button
-                onClick={() => setShowBookingModal(false)}
-                className="absolute -right-2 -top-2 z-50 bg-white text-gray-700 rounded-full p-2 border border-gray-200 hover:bg-gray-100 transition-all"
-                aria-label="Close booking form"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              className="hidden md:flex absolute -right-2 -top-2 z-[110] bg-white text-gray-800 rounded-full p-2 shadow-md border border-gray-200 hover:bg-gray-100 transition-all"
+              aria-label="Close booking form"
+            >
+              <X className="h-5 w-5" />
+            </button>
 
-              {/* Modal content */}
-              <div className="relative">
+            {/* Mobile booking sheet: dates first, then guests & price */}
+            {isMobileView ? (
+              <div className="md:hidden">
+                <MobileBookingForm
+                  villa={villa}
+                  checkInDate={checkInDate}
+                  checkOutDate={checkOutDate}
+                  onDateChange={handleDateChange}
+                  adults={adults}
+                  children={children}
+                  infants={infants}
+                  onGuestChange={handleGuestChange}
+                  isSignedIn={isSignedIn}
+                  userData={userData}
+                  blockedDates={blockedDates}
+                  blockedDatesError={blockedDatesError}
+                  onRetryBlockedDates={() => {
+                    const vid = villa?._id || villa?.id
+                    if (vid) fetchBlockedDates(vid, true)
+                  }}
+                  offersError={offersError}
+                  onRetryOffers={() => offersReloadRef.current?.()}
+                  villaOffers={villaOffers}
+                  onClose={() => setShowBookingModal(false)}
+                />
+              </div>
+            ) : (
+              /* Desktop modal content (unchanged) */
+              <div className="hidden md:block relative">
                 <BookingForm
                   villa={villa}
                   checkInDate={checkInDate}
@@ -676,10 +675,10 @@ export default function VillaDetails() {
                   villaOffers={villaOffers}
                 />
               </div>
-            </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { toast } from '../utils/toast';
 import AOS from 'aos';
 import 'aos/dist/aos.css';
-import { Mail, ArrowRight, ShieldCheck, RefreshCw, Star } from 'lucide-react';
+import { Mail, ArrowRight, ArrowLeft, ShieldCheck, RefreshCw, Star, Lock } from 'lucide-react';
 
 const hasControlChar = (value) => {
   for (let i = 0; i < value.length; i++) {
@@ -280,7 +280,184 @@ const SignIn = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 via-white to-yellow-50 px-4 pt-24 pb-16 sm:py-20 relative overflow-hidden">
+    <>
+      {/* Mobile-Only Frosted Glass Sign-In View */}
+      <div
+        className="md:hidden min-h-screen bg-[#FAF8F5] text-[#1A1A1A] px-5 pt-5 pb-28 flex flex-col justify-between relative overflow-x-clip"
+        style={{ fontFamily: "'Outfit', sans-serif" }}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 left-0 right-0 h-80 bg-gradient-to-b from-[#F5E7C1]/60 via-[#FAF4E6]/30 to-transparent"
+        />
+
+        <div className="relative z-10">
+          <div className="flex items-center justify-between mb-6">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              aria-label="Go back"
+              className="w-10 h-10 rounded-full luxor-glass flex items-center justify-center active:scale-95 transition-transform"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#1A1A1A]" />
+            </button>
+            <Link to="/home" className="text-[12.5px] font-semibold text-[#9F7514]">
+              Luxor Stays
+            </Link>
+          </div>
+
+          {redirectTarget === '/booking-review' && (
+            <div className="mb-4 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 px-4 py-2.5 text-[12.5px] font-semibold text-[#8A6510] text-center">
+              Sign in with your email to continue your booking
+            </div>
+          )}
+
+          <div className="luxor-glass-strong rounded-[28px] p-5 border border-white/90">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#F7E8BF] to-[#D4AF37]/35 border border-[#D4AF37]/40 flex items-center justify-center mb-4">
+              {step === 1 ? (
+                <Mail className="w-5 h-5 text-[#9A7113]" />
+              ) : (
+                <Lock className="w-5 h-5 text-[#9A7113]" />
+              )}
+            </div>
+
+            <h1 className="text-[24px] font-bold tracking-[-0.025em] text-[#1A1A1A]">
+              {step === 1 ? 'Welcome back' : 'Verify your email'}
+            </h1>
+            <p className="text-[13px] text-[#70685A] mt-1 mb-5 break-words">
+              {step === 1
+                ? 'Enter your email to receive a quick 6-digit sign-in code.'
+                : <>Enter the 6-digit code sent to <span className="font-semibold text-[#1A1A1A]">{email}</span></>}
+            </p>
+
+            {error && (
+              <div className="mb-4 rounded-2xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-[12.5px] text-red-600" role="alert">
+                {error}
+              </div>
+            )}
+
+            {step === 1 ? (
+              <form onSubmit={handleSendOTP} className="space-y-4" noValidate>
+                <div>
+                  <label htmlFor="m-email" className="block text-[11.5px] font-semibold text-[#6F685B] mb-1.5">
+                    Email address
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-[#9B9386] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="m-email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (error) setError('');
+                      }}
+                      placeholder="name@example.com"
+                      autoComplete="email"
+                      inputMode="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      maxLength={254}
+                      required
+                      className="w-full h-12 rounded-2xl bg-white/90 border border-[#E5DEC9] pl-10 pr-4 text-[14px] text-[#1A1A1A] outline-none focus:border-[#D4AF37]"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  aria-busy={loading}
+                  className="w-full h-12 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white text-[14px] font-bold shadow-[0_8px_20px_rgba(184,138,30,0.32)] flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.98] transition-transform"
+                >
+                  {loading ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Sending code…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Send OTP Code</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifyOTP} className="space-y-5" noValidate>
+                <div className="flex justify-between gap-2" onPaste={handleOtpPaste}>
+                  {otp.map((digit, idx) => (
+                    <input
+                      key={`m-otp-${idx}`}
+                      ref={(el) => { otpInputRefs.current[idx] = el; }}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={6}
+                      aria-label={`Verification digit ${idx + 1} of 6`}
+                      autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                      value={digit}
+                      onChange={(e) => handleOtpChange(idx, e.target.value)}
+                      onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                      onFocus={(e) => e.target.select()}
+                      className="flex-1 min-w-0 h-12 rounded-2xl bg-white/90 border border-[#E5DEC9] text-center text-[18px] font-bold text-[#9F7514] outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/25"
+                    />
+                  ))}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading || otp.join('').length !== 6}
+                  aria-busy={loading}
+                  className="w-full h-12 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white text-[14px] font-bold shadow-[0_8px_20px_rgba(184,138,30,0.32)] flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.98] transition-transform"
+                >
+                  {loading ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Verifying…</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Verify &amp; Continue</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="flex items-center justify-between text-[12px] pt-1">
+                  <button
+                    type="button"
+                    onClick={backToEmailStep}
+                    disabled={loading}
+                    className="font-semibold text-[#70685A]"
+                  >
+                    ← Change email
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resendCooldown > 0 || loading}
+                    onClick={handleSendOTP}
+                    className="font-semibold text-[#9F7514] disabled:text-[#A39B8D]"
+                  >
+                    {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+
+        <p className="relative z-10 text-center text-[11.5px] text-[#7A746A] leading-relaxed mt-6 px-2">
+          By continuing, you agree to Luxor&apos;s{' '}
+          <Link to="/terms" className="text-[#9F7514] underline">Terms</Link>{' '}
+          &amp;{' '}
+          <Link to="/privacy" className="text-[#9F7514] underline">Privacy Policy</Link>.
+        </p>
+      </div>
+
+      {/* Desktop View (unchanged) */}
+      <div className="hidden md:flex min-h-screen items-center justify-center bg-gradient-to-br from-gray-50 via-white to-yellow-50 px-4 pt-24 pb-16 sm:py-20 relative overflow-hidden">
       {/* Background ambient lighting */}
       <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none">
         <div className="absolute top-10 left-10 w-72 h-72 bg-yellow-200 rounded-full mix-blend-multiply filter blur-xl opacity-30 animate-pulse"></div>
@@ -504,6 +681,7 @@ const SignIn = () => {
         </div>
       </div>
     </div>
+    </>
   );
 };
 

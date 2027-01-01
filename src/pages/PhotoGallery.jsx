@@ -1,7 +1,9 @@
+import Spinner from '../components/Spinner'
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react"
 import { ChevronLeft, ChevronRight, X } from "lucide-react"
 import { useNavigate, useParams, useLocation } from "react-router-dom"
 import { API_BASE_URL } from "../config/api"
+import { fetchVillasCached } from "../utils/apiClient"
 import { withCoverFirst, storageThumbUrl } from "../utils/villaImageUtils"
 import { useServerRecovery } from "../context/ServerStatusContext"
 
@@ -472,8 +474,7 @@ const loadApiImages = () => {
     return
   }
   setApiStatus("loading")
-  fetch(`${API_BASE_URL}/api/villas`)
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error("fetch failed"))))
+  fetchVillasCached()
     .then((j) => {
       if (!apiImagesAliveRef.current) return
       const list = j.villas || j.data || []
@@ -716,11 +717,8 @@ const content = (
 <div className="flex-1 overflow-y-auto overscroll-contain bg-gray-50 pb-12">
   <div className="max-w-7xl mx-auto p-4 sm:p-6 md:p-8">
     {showLoading ? (
-      <div className="flex items-center justify-center h-[60vh]">
-        <div className="text-center text-gray-900" role="status">
-          <div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-[#D4AF37] mx-auto mb-4"></div>
-          <p className="text-lg font-medium">Loading photos...</p>
-        </div>
+      <div className="flex items-center justify-center min-h-[36vh]">
+        <Spinner />
       </div>
     ) : showLoadError ? (
       <div className="flex items-center justify-center h-[60vh]">

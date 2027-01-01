@@ -8,6 +8,7 @@ import {
   Phone,
   Shield,
   Info,
+  Loader2,
 } from "lucide-react"
 import UnifiedCalendar from "./unified-calender.jsx"
 import { toast } from "../../utils/toast"
@@ -176,7 +177,7 @@ export default function BookingForm({
       .catch((err) => {
         if (!cancelled) {
           setQuote(null)
-          setQuoteError(err?.message || "Could not retrieve pricing quote")
+          setQuoteError("Unable to calculate the price right now. Please try again.")
         }
       })
 
@@ -217,8 +218,6 @@ export default function BookingForm({
 
   const handleProceedToBooking = () => {
     if (proceeding) return
-    setProceeding(true)
-    setTimeout(() => setProceeding(false), 2000)
     if (!checkInDate || !checkOutDate) {
       toast.warning("Please select your check-in and check-out dates.")
       handleOpenCalendar()
@@ -231,6 +230,11 @@ export default function BookingForm({
       return
     }
 
+    if (totalNights >= 28) {
+      toast.info("Stays of 28 nights or longer require a custom quotation. Please call our concierge.")
+      return
+    }
+
     if (isOpal) {
       if (totalNights < 2) {
         toast.warning("Opal Villa requires a minimum stay of 2 nights.")
@@ -240,10 +244,6 @@ export default function BookingForm({
         toast.warning("Midweek Family Stay requires a minimum stay of 3 nights.")
         return
       }
-      if (totalNights >= 28) {
-        toast.info("Stays of 28 nights or longer require a custom quotation. Please call our concierge.")
-        return
-      }
     }
 
     const totalGuests = adults + children
@@ -251,6 +251,9 @@ export default function BookingForm({
       toast.warning(`This package accommodates a maximum of ${maxGuests} guests.`)
       return
     }
+
+    setProceeding(true)
+    setTimeout(() => setProceeding(false), 2000)
 
     const hasHorizon = isOpal && (includeHorizonSuite || selectedPackage === "villa_horizon_suite" || selectedPackage === "midweek_couple_horizon")
 
@@ -414,7 +417,7 @@ export default function BookingForm({
                   Select Stay Package
                 </span>
                 <span className="text-[11px] font-semibold text-[#ca8a04] bg-[#ca8a04]/10 px-2 py-0.5 rounded-full">
-                  Villa Opul Plan
+                  Villa Opal Plan
                 </span>
               </div>
               <div className="space-y-2 mt-2">
@@ -692,10 +695,6 @@ export default function BookingForm({
               )}
             </div>
 
-            {quote?.offerDiscountAmount > 0 && (
-              <p className="text-green-600 text-xs font-medium -mt-1">Offer price applied — you pay the green price per night.</p>
-            )}
-
             {quote?.discountAmount > 0 && (
               <div className="flex justify-between text-green-600 font-medium">
                 <span>Length-of-Stay Discount ({(quote.discountRate * 100).toFixed(0)}%)</span>
@@ -726,15 +725,17 @@ export default function BookingForm({
         <button
           type="button"
           disabled={pricingPending || proceeding || quote?.isAvailable === false}
-          onClick={() => {
-            if (proceeding) return
-            setProceeding(true)
-            handleProceedToBooking()
-          }}
-          className="w-full bg-gradient-to-r from-[#D4AF37] via-[#ca8a04] to-[#BFA181] hover:brightness-105 text-white py-2.5 px-4 text-sm sm:py-4 sm:px-6 sm:text-base rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#D4AF37]/25 transition-all transform hover:scale-[1.01] active:scale-[0.98]"
+          onClick={handleProceedToBooking}
+          className="w-full bg-gradient-to-r from-[#D4AF37] via-[#ca8a04] to-[#BFA181] hover:brightness-105 text-white py-2.5 px-4 text-sm sm:py-4 sm:px-6 sm:text-base rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#D4AF37]/25 transition-all transform hover:scale-[1.01] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
         >
-          <span>{quoteError ? "Pricing unavailable" : pricingPending ? (checkInDate && checkOutDate ? "Loading price…" : "Select Dates to See Price") : quote?.isAvailable === false ? "Dates Unavailable" : "Proceed to Booking"}</span>
-          <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
+          {!quoteError && pricingPending && checkInDate && checkOutDate ? (
+            <Loader2 className="w-5 h-5 animate-spin" aria-label="Loading price" />
+          ) : (
+            <>
+              <span>{quoteError ? "Pricing unavailable" : pricingPending ? "Select Dates to See Price" : quote?.isAvailable === false ? "Dates Unavailable" : "Proceed to Booking"}</span>
+              <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
+            </>
+          )}
         </button>
 
         {/* Concierge Support */}

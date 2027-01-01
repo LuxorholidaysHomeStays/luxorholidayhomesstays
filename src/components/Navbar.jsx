@@ -294,8 +294,8 @@ const Navbar = () => {
                             title={t('profile')}
                         >
                             <div className="w-10 h-10 rounded-full bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] p-0.5 overflow-hidden flex items-center justify-center shadow-md">
-                                {userData.profileImageUrl ? (
-                                    <img src={userData.profileImageUrl} alt={t('profile')} className="w-full h-full object-cover rounded-full" />
+                                {(() => { const pic = userData.profilePicture || userData.profileImage || userData.profileImageUrl; return pic && /^https?:\/\//.test(pic); })() ? (
+                                    <img src={userData.profilePicture || userData.profileImage || userData.profileImageUrl} alt={t('profile')} className="w-full h-full object-cover rounded-full" />
                                 ) : (
                                     <div className="bg-gray-900 rounded-full w-full h-full flex items-center justify-center">
                                         <span className="text-[#BF953F] font-bold text-lg">
@@ -320,6 +320,17 @@ const Navbar = () => {
                                 >
                                     <CloseIcon />
                                 </button>
+                                <Link
+                                    to="/profile"
+                                    className="px-4 py-2 text-white hover:text-[#BF953F] cursor-pointer flex items-center gap-2 transition-colors"
+                                    onClick={() => setUserMenuOpen(false)}
+                                >
+                                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                                        <circle cx="12" cy="7" r="4" />
+                                    </svg>
+                                    <span>Profile</span>
+                                </Link>
                                 {!isAdmin && (
                                     <Link
                                         to="/my-bookings"
@@ -387,8 +398,8 @@ const Navbar = () => {
                         onClick={() => setUserMenuOpen(!userMenuOpen)}
                         title="Profile"
                     >
-                        {userData.profileImageUrl ? (
-                            <img src={userData.profileImageUrl} alt="Profile" className="w-full h-full object-cover rounded-full" />
+                        {(() => { const pic = userData.profilePicture || userData.profileImage || userData.profileImageUrl; return pic && /^https?:\/\//.test(pic); })() ? (
+                            <img src={userData.profilePicture || userData.profileImage || userData.profileImageUrl} alt="Profile" className="w-full h-full object-cover rounded-full" />
                         ) : (
                             <div className="bg-gray-900 rounded-full w-full h-full flex items-center justify-center">
                                 <span className="text-[#BF953F] font-bold text-sm">
@@ -418,102 +429,138 @@ const Navbar = () => {
                 </button>
             </div>
 
-            {/* Mobile Menu - Updated to show Dashboard only for admin */}
-            <div
-              inert={!isMenuOpen}
-              onClick={(e) => { if (e.target === e.currentTarget) setIsMenuOpen(false); }}
-              className={`fixed top-0 left-0 w-full h-screen bg-gray-900/95 backdrop-blur-md text-base flex flex-col lg:hidden items-center justify-center gap-6 font-medium text-white transition-all duration-500 z-50 ${isMenuOpen ? "translate-x-0" : "-translate-x-full"}`}
-            >
-                <button
-                    type="button"
-                    aria-label="Close menu"
-                    className="absolute top-4 right-4 text-white hover:text-[#BF953F] transition-colors duration-300"
+            {/* Mobile Sidebar Drawer (compact side drawer, not full-screen) */}
+            {isMenuOpen && (
+                <div
+                    className="fixed inset-0 bg-black/45 backdrop-blur-[2px] lg:hidden z-40 transition-opacity"
                     onClick={() => setIsMenuOpen(false)}
-                >
-                    <CloseIcon />
-                </button>
-
-                {/* Phone Call Button in Mobile Menu with smaller size */}
-                <a
-                    href="tel:+918015924647"
-                    className="flex items-center gap-3 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] text-gray-900 shadow-lg transform transition-all duration-300 hover:scale-105 hover:from-[#FCF6BA] hover:to-[#BF953F] mb-4"
-                >
-                    <div className="bg-white/30 p-1.5 rounded-full">
-                        <PhoneIcon />
+                    aria-hidden="true"
+                />
+            )}
+            <aside
+              inert={!isMenuOpen}
+              aria-label="Mobile navigation drawer"
+              className={`fixed top-0 left-0 w-[82vw] max-w-[300px] h-screen bg-[#FAF8F5]/95 backdrop-blur-2xl border-r border-white/80 shadow-[12px_0_40px_rgba(0,0,0,0.22)] text-base flex flex-col lg:hidden justify-between p-5 font-medium text-[#1A1A1A] transition-transform duration-300 ease-out z-50 ${isMenuOpen ? "translate-x-0" : "-translate-x-full"}`}
+              style={{ fontFamily: "'Outfit', sans-serif" }}
+            >
+                <div>
+                    <div className="flex items-center justify-between pb-4 border-b border-[#EAE3D5]">
+                        <Link
+                            to="/home"
+                            onClick={handleNavClick('/home')}
+                            className="flex items-center gap-2.5"
+                        >
+                            <img src={assets.logo} alt="Luxor" className="h-9 w-9 rounded-full object-contain bg-white border border-[#EDE6D8] p-0.5" />
+                            <div className="leading-tight">
+                                <p className="text-[14px] font-bold text-[#1A1A1A]">Luxor Stays</p>
+                                <p className="text-[11px] font-medium text-[#9F7514]">Chennai &amp; Pondicherry</p>
+                            </div>
+                        </Link>
+                        <button
+                            type="button"
+                            aria-label="Close menu"
+                            className="w-8 h-8 rounded-full bg-white border border-[#EDE6D8] flex items-center justify-center text-[#1A1A1A] hover:text-[#B88A1E] transition-colors"
+                            onClick={() => setIsMenuOpen(false)}
+                        >
+                            <CloseIcon />
+                        </button>
                     </div>
-                    <span className="font-medium text-sm">+91 8015924647</span>
-                </a>
 
-                {navLinks.map((link) => (
-                    <NavLink
-                        key={link.path}
-                        to={link.path}
-                        end={link.path === '/'}
-                        onClick={handleNavClick(link.path)}
-                        className="group cursor-pointer text-lg transition-all duration-300 relative px-4 py-2 hover:scale-105"
-                    >
-                        {({ isActive }) => (
-                            <>
-                                <span className={`relative z-10 transition-colors duration-300 ${isActive ? 'text-[#BF953F]' : 'text-white group-hover:text-[#BF953F]'}`}>{link.name}</span>
-                                <div className={`absolute bottom-0 left-0 h-0.5 bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] transition-all duration-300 ease-out ${isActive ? 'w-full' : 'w-0 group-hover:w-full'}`}></div>
-                            </>
+                    <div className="mt-5 flex flex-col gap-1.5">
+                        {navLinks.map((link) => (
+                            <NavLink
+                                key={link.path}
+                                to={link.path}
+                                end={link.path === '/'}
+                                onClick={handleNavClick(link.path)}
+                                className={({ isActive }) =>
+                                    `flex items-center justify-between px-4 py-2.5 rounded-2xl text-[14px] font-semibold transition-all ${
+                                        isActive
+                                            ? "bg-[#1A1A1A] text-white shadow-sm"
+                                            : "text-[#3F392F] hover:bg-white/80"
+                                    }`
+                                }
+                            >
+                                <span>{link.name}</span>
+                            </NavLink>
+                        ))}
+
+                        {isSignedIn && userData && !isAdmin && (
+                            <NavLink
+                                to="/my-bookings"
+                                onClick={handleNavClick('/my-bookings')}
+                                className={({ isActive }) =>
+                                    `flex items-center justify-between px-4 py-2.5 rounded-2xl text-[14px] font-semibold transition-all ${
+                                        isActive
+                                            ? "bg-[#1A1A1A] text-white shadow-sm"
+                                            : "text-[#3F392F] hover:bg-white/80"
+                                    }`
+                                }
+                            >
+                                <span>{t('my_bookings')}</span>
+                            </NavLink>
                         )}
-                    </NavLink>
-                ))}
 
-                {/* WhatsApp lives in the menu on small screens so it never
-                    covers the page content like the old floating button did. */}
-                <div className="flex items-center gap-3">
-                    <a
-                        href={WHATSAPP_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-2 rounded-full bg-green-500 px-4 py-2 text-sm font-medium text-white"
-                    >
-                        <MessageCircle className="w-4 h-4" aria-hidden="true" /> WhatsApp
-                    </a>
+                        {isSignedIn && userData && isAdmin && (
+                            <NavLink
+                                to="/dashboard"
+                                onClick={handleNavClick('/dashboard')}
+                                className={({ isActive }) =>
+                                    `flex items-center justify-between px-4 py-2.5 rounded-2xl text-[14px] font-semibold transition-all ${
+                                        isActive
+                                            ? "bg-[#1A1A1A] text-white shadow-sm"
+                                            : "text-[#9F7514] hover:bg-white/80"
+                                    }`
+                                }
+                            >
+                                <span>Dashboard</span>
+                            </NavLink>
+                        )}
+                    </div>
                 </div>
 
-                {/* My Bookings option removed from hamburger menu since it's already in the avatar dropdown */}
+                <div className="pt-4 border-t border-[#EAE3D5] space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                        <a
+                            href="tel:+918015924647"
+                            className="flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-white/80 border border-[#EDE6D8] text-[12px] font-semibold text-[#1A1A1A]"
+                        >
+                            <PhoneIcon />
+                            <span>Call</span>
+                        </a>
+                        <a
+                            href={WHATSAPP_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center justify-center gap-1.5 rounded-2xl bg-emerald-50 border border-emerald-200 py-2.5 text-[12px] font-semibold text-emerald-700"
+                        >
+                            <MessageCircle className="w-4 h-4" aria-hidden="true" /> WhatsApp
+                        </a>
+                    </div>
 
-                {/* Show Dashboard button for admin in mobile menu instead of My Bookings */}
-                {isSignedIn && userData && isAdmin && (
-                    <NavLink
-                        to="/dashboard"
-                        onClick={handleNavClick('/dashboard')}
-                        className="group cursor-pointer text-lg text-white transition-all duration-300 relative px-4 py-2 hover:scale-105"
-                    >
-                        {({ isActive }) => (
-                            <>
-                                <span className={`relative z-10 transition-colors duration-300 ${isActive ? 'text-[#BF953F]' : 'group-hover:text-[#BF953F]'}`}>Dashboard</span>
-                                <div className={`absolute bottom-0 left-0 h-0.5 bg-gradient-to-r from-[#BF953F] to-[#FCF6BA] transition-all duration-300 ease-out ${isActive ? 'w-full' : 'w-0 group-hover:w-full'}`}></div>
-                            </>
-                        )}
-                    </NavLink>
-                )}
-
-                {isSignedIn && userData ? (
-                    <button
-                        onClick={handleLogout}
-                        className="bg-red-600 text-white hover:bg-red-700 px-8 py-2.5 rounded-full transition-all duration-300 mt-4 flex items-center gap-2"
-                    >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                        </svg>
-                        {t('logout')}
-                    </button>
-                ) : (
-                    <button
-                        onClick={() => {
-                            handleLogin();
-                            setIsMenuOpen(false);
-                        }}
-                        className="bg-black text-white hover:bg-gray-800 px-8 py-2.5 rounded-full transition-all duration-300 mt-4"
-                    >
-                        {t('sign_in')}
-                    </button>
-                )}
-            </div>
+                    {isSignedIn && userData ? (
+                        <button
+                            onClick={handleLogout}
+                            className="w-full bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 py-2.5 rounded-2xl text-[13px] font-semibold transition-all flex items-center justify-center gap-2"
+                        >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                            </svg>
+                            {t('logout')}
+                        </button>
+                    ) : (
+                        <button
+                            onClick={() => {
+                                handleLogin();
+                                setIsMenuOpen(false);
+                            }}
+                            className="w-full bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white py-2.5 rounded-2xl text-[13px] font-bold shadow-[0_6px_16px_rgba(184,138,30,0.3)] transition-all"
+                        >
+                            {t('sign_in')}
+                        </button>
+                    )}
+                </div>
+            </aside>
 
             {/* Mobile and Tablet User Menu */}
             {userMenuOpen && isSignedIn && userData && (
@@ -527,14 +574,27 @@ const Navbar = () => {
                         <CloseIcon />
                     </button>
                     {!isAdmin && (
-                        <Link
-                            to="/my-bookings"
-                            className="px-4 py-2 text-white hover:text-[#BF953F] cursor-pointer flex items-center gap-2 transition-colors"
-                            onClick={() => setUserMenuOpen(false)}
-                        >
-                            <BookIcon />
-                            <span>{t('my_bookings')}</span>
-                        </Link>
+                        <>
+                            <Link
+                                to="/profile"
+                                className="px-4 py-2 text-white hover:text-[#BF953F] cursor-pointer flex items-center gap-2 transition-colors"
+                                onClick={() => setUserMenuOpen(false)}
+                            >
+                                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                                    <circle cx="12" cy="7" r="4" />
+                                </svg>
+                                <span>Profile</span>
+                            </Link>
+                            <Link
+                                to="/my-bookings"
+                                className="px-4 py-2 text-white hover:text-[#BF953F] cursor-pointer flex items-center gap-2 transition-colors"
+                                onClick={() => setUserMenuOpen(false)}
+                            >
+                                <BookIcon />
+                                <span>{t('my_bookings')}</span>
+                            </Link>
+                        </>
                     )}
 
                     {isAdmin && (

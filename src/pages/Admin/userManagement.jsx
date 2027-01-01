@@ -535,7 +535,7 @@ const UserManagement = () => {
                 <h3 className="text-sm font-medium text-gray-700 mb-3">User Status & Authentication</h3>
                 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                  <div className="flex items-center">
+                  <div className="flex flex-wrap items-center gap-y-1">
                     <input
                       id="isVerified"
                       name="isVerified"
@@ -549,7 +549,7 @@ const UserManagement = () => {
                     </label>
                   </div>
                   
-                  <div className="flex items-center">
+                  <div className="flex flex-wrap items-center gap-y-1">
                     <input
                       id="isActive"
                       name="isActive"
@@ -712,7 +712,7 @@ const UserManagement = () => {
                 filteredUsers.map((user) => (
                   <tr key={user.id || user._id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center">
+                      <div className="flex flex-wrap items-center gap-y-1">
                         <div className="flex-shrink-0 h-12 w-12">
                           {(user.profilePicture || user.profileImage) ? (
                             <img
@@ -943,7 +943,7 @@ const UserManagement = () => {
               <div className="border-t border-gray-200 pt-4">
                 <h3 className="text-sm font-medium text-gray-700 mb-3">User Status</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex items-center">
+                  <div className="flex flex-wrap items-center gap-y-1">
                     <input
                       id="edit-isVerified"
                       name="isVerified"
@@ -956,7 +956,7 @@ const UserManagement = () => {
                       Verified User
                     </label>
                   </div>
-                  <div className="flex items-center">
+                  <div className="flex flex-wrap items-center gap-y-1">
                     <input
                       id="edit-isActive"
                       name="isActive"

@@ -81,6 +81,13 @@ const BlockedDatesManagement = () => {
     setPage(1);
   }, [searchTerm, selectedVilla]);
 
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(filteredBlockedDates.length / BLOCKED_PAGE_SIZE));
+    if (page > maxPage) {
+      setPage(maxPage);
+    }
+  }, [filteredBlockedDates.length, page]);
+
   useServerRecovery(() => {
     fetchBlockedDates();
     if (villas.length === 0) fetchVillas();
@@ -271,10 +278,13 @@ const BlockedDatesManagement = () => {
       // returned. Surface its message verbatim with actionable guidance.
       const message = friendlyBlockedError(error, 'Failed to add blocked date. Please try again.');
       if (error?.status === 409) {
+        const isBookingConflict = !/held by a guest|overlap/i.test(message);
         Swal.fire({
           icon: 'error',
           title: 'Cannot Block Dates',
-          text: `${message} Please choose a range with no existing bookings for this villa, or cancel/move the booking first.`,
+          text: isBookingConflict
+            ? `${message} Please choose a range with no existing bookings for this villa, or cancel/move the booking first.`
+            : message,
         });
       } else {
         Swal.fire({
@@ -472,7 +482,14 @@ const BlockedDatesManagement = () => {
                 id="blocked-start"
                 type="date"
                 value={newBlockedDate.startDate}
-                onChange={(e) => setNewBlockedDate({...newBlockedDate, startDate: e.target.value})}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setNewBlockedDate((prev) => ({
+                    ...prev,
+                    startDate: nextStart,
+                    endDate: prev.endDate && nextStart && prev.endDate <= nextStart ? '' : prev.endDate,
+                  }));
+                }}
                 min={todayYMD()}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-yellow-500"
                 required
@@ -686,16 +703,18 @@ const BlockedDatesManagement = () => {
                   })}
                 </tbody>
               </table>
-              <div className="px-4 py-3 border-t border-gray-200">
-                <PaginationControls
-                  page={page}
-                  pageSize={BLOCKED_PAGE_SIZE}
-                  total={filteredBlockedDates.length}
-                  hasMore={page * BLOCKED_PAGE_SIZE < filteredBlockedDates.length}
-                  onPageChange={setPage}
-                  itemLabel="blocked dates"
-                />
-              </div>
+            </div>
+          )}
+          {!loading && filteredBlockedDates.length > 0 && (
+            <div className="px-4 py-3 border-t border-gray-200">
+              <PaginationControls
+                page={page}
+                pageSize={BLOCKED_PAGE_SIZE}
+                total={filteredBlockedDates.length}
+                hasMore={page * BLOCKED_PAGE_SIZE < filteredBlockedDates.length}
+                onPageChange={setPage}
+                itemLabel="blocked dates"
+              />
             </div>
           )}
         </div>

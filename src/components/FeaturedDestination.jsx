@@ -417,12 +417,14 @@ export const FeaturedDestination = () => {
 
   // Fetch properties from backend
   useEffect(() => {
+    let cancelled = false;
     const fetchProperties = async (force = false) => {
       reloadRef.current = () => fetchProperties(true);
       setLoading(true);
       setError(null);
       try {
         const data = await fetchVillasCached(force);
+        if (cancelled) return;
         
 
         const villaList = Array.isArray(data) ? data : (data.villas || data.data || []);
@@ -462,18 +464,22 @@ export const FeaturedDestination = () => {
           };
         });
 
-        setProperties(processedProperties);
+        if (!cancelled) setProperties(processedProperties);
       } catch (err) {
+        if (cancelled) return;
         console.error("Error fetching villas:", err);
         // No fabricated fallback properties on outage: keep any previously
         // loaded properties and show the error + Retry below.
         setError("We couldn't load villas right now. Please try again in a moment.");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchProperties();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Handler for View Details button - navigate to villa/:id with all images
@@ -653,21 +659,6 @@ export const FeaturedDestination = () => {
                           <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                         </motion.div>
 
-                        {/* Heart Button */}
-                        <motion.button
-                          type="button"
-                          aria-label={favIds.has(String(property.id || property._id || "")) ? "Remove from favorites" : "Save to favorites"}
-                          onClick={(e) => handleFavorite(e, property)}
-                          className="absolute top-3 sm:top-5 right-3 sm:right-5 bg-black/50 backdrop-blur-md rounded-full p-2 sm:p-2.5 shadow-lg border border-white/20 cursor-pointer"
-                          initial={{ opacity: 0, y: -20 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: 0.3 }}
-                          whileHover={{ scale: 1.1 }}
-                          whileTap={{ scale: 0.9 }}
-                        >
-                          <Heart className={favIds.has(String(property.id || property._id || "")) ? "w-4 h-4 text-red-500 fill-red-500" : "w-4 h-4 text-white"} />
-                        </motion.button>
-
                         {/* Property details - Ultra-Transparent Glass Card */}
                         <motion.div
                           className="absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-4 sm:left-4 sm:right-4 md:bottom-6 md:left-6 md:right-6 p-3.5 sm:p-5 md:p-6 rounded-2xl border border-white/30 text-white backdrop-blur-[3px]"
@@ -741,21 +732,24 @@ export const FeaturedDestination = () => {
                           >
                             <div>
                               <div className="flex items-baseline gap-1 flex-wrap">
-                                {offerPriceForProperty(property) > 0 ? (
-                                  <>
-                                    <span className="text-sm sm:text-lg font-semibold text-white/60 line-through">
+                                {(() => {
+                                  const activeOfferAmt = offerPriceForProperty(property);
+                                  return activeOfferAmt > 0 ? (
+                                    <>
+                                      <span className="text-sm sm:text-lg font-semibold text-white/60 line-through">
+                                        {property.formattedPrice || `₹${property.price.toLocaleString()}`}
+                                      </span>
+                                      <span className="text-lg sm:text-2xl md:text-3xl font-extrabold text-green-300">
+                                        ₹{activeOfferAmt.toLocaleString("en-IN")}
+                                      </span>
+                                      <span className="align-middle text-[10px] font-semibold text-green-700 bg-green-100 border border-green-300 rounded px-1 py-0.5">Offer</span>
+                                    </>
+                                  ) : (
+                                    <span className="text-lg sm:text-2xl md:text-3xl font-extrabold text-amber-400">
                                       {property.formattedPrice || `₹${property.price.toLocaleString()}`}
                                     </span>
-                                    <span className="text-lg sm:text-2xl md:text-3xl font-extrabold text-green-300">
-                                      ₹{offerPriceForProperty(property).toLocaleString("en-IN")}
-                                    </span>
-                                    <span className="align-middle text-[10px] font-semibold text-green-700 bg-green-100 border border-green-300 rounded px-1 py-0.5">Offer</span>
-                                  </>
-                                ) : (
-                                  <span className="text-lg sm:text-2xl md:text-3xl font-extrabold text-amber-400">
-                                    {property.formattedPrice || `₹${property.price.toLocaleString()}`}
-                                  </span>
-                                )}
+                                  );
+                                })()}
                               </div>
                               <p className="text-[10px] sm:text-xs text-gray-200 font-medium">Per Night + Taxes</p>
                             </div>

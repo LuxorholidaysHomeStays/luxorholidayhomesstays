@@ -171,7 +171,7 @@ const BookingManagement = () => {
   const modalRef = useRef(null)
   const closeBtnRef = useRef(null)
   const copyTimerRef = useRef(null)
-  const { authToken } = useAuth()
+  const { authToken, logout } = useAuth()
   const { addToast } = useToast()
 
   const dateError = Boolean(dateFrom && dateTo && dateFrom > dateTo)
@@ -205,6 +205,11 @@ const BookingManagement = () => {
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) {
+        if (response.status === 401) {
+          await logout()
+          navigate("/sign-in", { replace: true })
+          return []
+        }
         const err = new Error(httpErrorMessage(response, data))
         err.status = response.status
         throw err
@@ -283,11 +288,17 @@ const BookingManagement = () => {
         const { response, data } = await request.promise
         if (seq !== fetchSeqRef.current) return
         if (!response.ok) {
+          if (response.status === 401) {
+            await logout()
+            navigate("/sign-in", { replace: true })
+            return
+          }
           const err = new Error(httpErrorMessage(response, data))
           err.status = response.status
           throw err
         }
-        const bookingList = Array.isArray(data) ? data : (data.bookings || data.data || [])
+        const rawList = Array.isArray(data) ? data : (data.bookings || data.data || [])
+        const bookingList = rawList.map(b => (isBookingExpired(b) ? { ...b, status: "expired" } : b))
         const meta = data.pagination || { page, pageSize, total: bookingList.length, hasMore: false }
         const total = Number(meta.total) || 0
         const totalPages = Math.max(1, Math.ceil(total / pageSize))
@@ -337,10 +348,11 @@ const BookingManagement = () => {
       }
       return undefined
     }
+    if (!authToken) return undefined
     fetchBookings()
     return undefined
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, pageSize, filter, paymentFilter, dateFrom, dateTo, debouncedSearch, sortField, sortDirection, dateError])
+  }, [authToken, page, pageSize, filter, paymentFilter, dateFrom, dateTo, debouncedSearch, sortField, sortDirection, dateError])
 
   useEffect(() => () => {
     fetchSeqRef.current += 1
@@ -423,10 +435,9 @@ const BookingManagement = () => {
   }
 
   const isBookingExpired = (booking) => {
-    if (booking.status === "pending") {
-      const now = new Date()
-      if (booking.expiresAt) return new Date(booking.expiresAt) < now
-      return new Date(booking.checkIn) < now
+    if (booking.status === "pending" && !booking.isPaid && booking.expiresAt) {
+      const exp = Date.parse(booking.expiresAt)
+      return !Number.isNaN(exp) && exp <= Date.now()
     }
     return false
   }
@@ -502,13 +513,13 @@ const BookingManagement = () => {
     actionRef.current = bookingId
     setActionBookingId(bookingId)
     try {
-      const endpoint = newStatus === "cancelled"
-        ? `${API_BASE_URL}/api/bookings/${bookingId}/cancel`
-        : `${API_BASE_URL}/api/admin/bookings/${bookingId}`
-      const method = newStatus === "cancelled" ? "POST" : "PUT"
-      const body = newStatus === "cancelled"
-        ? JSON.stringify({ reason: "Cancelled by administrator" })
-        : JSON.stringify({ status: newStatus })
+      const endpoint = `${API_BASE_URL}/api/admin/bookings/${bookingId}`
+      const method = "PUT"
+      const body = JSON.stringify(
+        newStatus === "cancelled"
+          ? { status: "cancelled", reason: "Cancelled by administrator" }
+          : { status: newStatus }
+      )
 
       const response = await fetch(endpoint, {
         method,
@@ -529,6 +540,8 @@ const BookingManagement = () => {
         throw new Error("This booking was changed by another request. Refresh and try again.")
       }
       if (response.status === 401) {
+        await logout?.()
+        window.location.replace("/sign-in")
         throw new Error("Your session has expired. Please sign in again.")
       }
       if (response.status === 403) {
@@ -601,6 +614,11 @@ const BookingManagement = () => {
               })
               const data = await response.json().catch(() => ({}))
               if (!response.ok) {
+                if (response.status === 401) {
+                  await logout()
+                  navigate("/sign-in", { replace: true })
+                  return []
+                }
                 const err = new Error(httpErrorMessage(response, data))
                 err.status = response.status
                 throw err
@@ -741,7 +759,7 @@ const BookingManagement = () => {
   // Matches the dashboard's revenue rule: only confirmed/completed bookings
   // count toward earned revenue; cancelled/pending/expired are excluded.
   const pageEarnedRevenue = filteredBookings
-    .filter(b => b.status === "confirmed" || b.status === "completed")
+    .filter(b => (b.status === "confirmed" || b.status === "completed") && (b.isPaid || b.paymentStatus === "paid"))
     .reduce((sum, b) => sum + (Number(b.totalAmount) || 0), 0)
   const pageRefundTotal = filteredBookings.reduce((sum, b) => sum + (Number(b.refundAmount) || 0), 0)
 

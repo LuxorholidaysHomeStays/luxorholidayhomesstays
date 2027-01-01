@@ -10,7 +10,9 @@ import Toast from './components/Toast';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
 import { ServerStatusProvider } from './context/ServerStatusContext';
-import ServerStatusBanner from './components/ServerStatusBanner';
+import ServerStatusBanner from './components/ServerStatusBanner'
+import MobileBottomNav from './components/MobileBottomNav';
+import Spinner from './components/Spinner';
 
 // Always loaded components
 import Navbar from './components/Navbar'
@@ -28,11 +30,13 @@ const VillaDetails = lazy(() => import('./pages/VillaDetails'))
 const MyBookings = lazy(() => import('./pages/MyBookings'))
 const BookingDetails = lazy(() => import('./pages/BookingDetails'));
 const Contact = lazy(() => import('./pages/Contact'))
+const ListProperty = lazy(() => import('./pages/ListProperty'))
 const About = lazy(() => import('./pages/About'));
 const SearchResults = lazy(() => import('./pages/SearchResults'));
 const SignIn = lazy(() => import('./pages/SignIn'));
 const PhotoGallery = lazy(() => import('./pages/PhotoGallery'));
 const BookingReview = lazy(() => import('./pages/BookingReview'));
+const Profile = lazy(() => import('./pages/Profile'));
 
 // Lazy loaded components - admin pages
 const AdminDashboard = lazy(() => import('./pages/Dashboard'));
@@ -81,6 +85,7 @@ function App() {
   const isOwnerPath = pathname.startsWith('/owner');
   const isVillaPage = pathname.startsWith('/villa') || pathname.startsWith('/villas');
   const isHomePath = pathname === '/home';
+  const hideMobileNavbar = isHomePath || pathname === '/' || pathname === '/my-bookings' || pathname.startsWith('/booking') || pathname === '/about' || pathname === '/contact' || pathname === '/sign-in' || pathname === '/list-property' || pathname === '/profile';
   const hideNavbar = isOwnerPath || isVillaPage;
   // These pages render the admin Layout with its own sidebar/top bar. The
   // public language selector and WhatsApp button would otherwise sit on top
@@ -89,6 +94,7 @@ function App() {
     '/blocked-dates', '/cancel-requests', '/offers', '/amenities', '/users',
     '/newsletter', '/audit-logs', '/villa-info'];
   const isAdminPath = adminPaths.includes(pathname);
+  const showSharedMobileNav = !isOwnerPath && !isAdminPath && !isVillaPage && !isHomePath && !pathname.startsWith('/booking-review');
 
   // Default SEO configuration for the entire app
   const getDefaultSEO = () => {
@@ -130,15 +136,8 @@ function App() {
     return seoProps;
   };
 
-  // Loading fallback component
-  const LoadingFallback = () => (
-    <div className="flex h-[50vh] items-center justify-center">
-      <div className="animate-pulse flex flex-col items-center justify-center">
-        <div className="w-16 h-16 border-t-4 border-b-4 border-primary rounded-full animate-spin mb-4"></div>
-        <p className="text-gray-600">Loading...</p>
-      </div>
-    </div>
-  );
+  // Compact loading fallback component
+  const LoadingFallback = () => <Spinner fullHeight />;
 
   return (
     <AuthProvider>
@@ -154,8 +153,8 @@ function App() {
             >
               Skip to main content
             </a>
-            {!hideNavbar && (isHomePath ? <div className="hidden md:block"><Navbar /></div> : <Navbar />)}
-            <main id="main-content" tabIndex={-1} className={`min-h-[90vh] ${hideNavbar ? '' : isHomePath ? 'pt-0 md:pt-[4rem]' : 'pt-[3rem] md:pt-[4rem]'}`}>
+            {!hideNavbar && (hideMobileNavbar ? <div className="hidden md:block"><Navbar /></div> : <Navbar />)}
+            <main id="main-content" tabIndex={-1} className={`min-h-[90vh] ${hideNavbar ? '' : hideMobileNavbar ? 'pt-0 md:pt-[4rem]' : 'pt-[3rem] md:pt-[4rem]'}`}>
               <ErrorBoundary resetKeys={[pathname]}>
                 <Suspense fallback={<LoadingFallback />}>
                   <Routes>
@@ -166,6 +165,7 @@ function App() {
                     <Route path='/villas/:id' element={<VillaDetails />} /> {/* Support both URL patterns */}
                     <Route path='/search-results' element={<SearchResults />} />
                     <Route path='/contact' element={<Contact />} />
+                    <Route path='/list-property' element={<ListProperty />} />
                     <Route path='/gallery' element={<AboutGallery />} />
                     <Route path='/about' element={<About />} />
                     <Route path="/sign-in" element={<SignIn />} />
@@ -188,6 +188,11 @@ function App() {
                     <Route path="/booking-review" element={
                       <AuthGuard>
                         <BookingReview />
+                      </AuthGuard>
+                    } />
+                    <Route path="/profile" element={
+                      <AuthGuard>
+                        <Profile />
                       </AuthGuard>
                     } />
 
@@ -298,10 +303,15 @@ function App() {
                 </Suspense>
               </ErrorBoundary>
             </main>
-            {!isOwnerPath && <Footer />}
+            {!isOwnerPath && (
+              <div className="hidden md:block">
+                <Footer />
+              </div>
+            )}
+            {showSharedMobileNav && <MobileBottomNav />}
             {!isAdminPath && isVillaPage && createPortal(
               <>
-                <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-[9999]">
+                <div className="hidden md:block fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-[9999]">
                   <a
                     href="https://wa.me/918015924647?text=Hi%2C%20I%20am%20interested%20in%20booking%20a%20villas."
                     target="_blank"

@@ -1,42 +1,31 @@
+import Spinner from '../components/Spinner'
 import React, { useState, useEffect, useRef } from 'react';
 import { useServerStatus } from '../context/ServerStatusContext';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API_BASE_URL } from '../config/api';
 import { useAuth } from '../context/AuthContext';
-import { Calendar, MapPin, Users, CheckCircle, Clock, AlertCircle, CreditCard, Home } from 'lucide-react';
+import { Calendar, MapPin, Users, CheckCircle, Clock, AlertCircle, CreditCard, Home, Menu, ChevronRight, Ticket } from 'lucide-react';
+import MobileSidebarDrawer from '../components/MobileSidebarDrawer';
 import PaginationControls from '../components/PaginationControls';
 import { useVillaCoverMap, coverForName, storageThumbUrl } from '../utils/villaImageUtils';
 import { formatTime12h as formatTimeFor12Hour } from '../utils/time';
 import { friendlyErrorMessage } from '../utils/apiClient';
 
-// Import villa images from src/assets for Vite asset hashing
-import AP1 from "../assets/villas/AmrithPalace/AP8.jpg"
-import EC1 from "../assets/villas/eastcoastvilla/EC1.jpg"
-import anandvilla1 from "../assets/villas/empireanandvillasamudra/anandvilla1.jpg"
-import RW1 from "../assets/villas/ramwatervilla/RW1.jpg"
-import LAV1 from "../assets/villas/LavishVilla 1/lvone18.jpg"
-import LAV2 from "../assets/villas/LavishVilla 2/lvtwo22.jpg"
-import LAV3  from "../assets/villas/LavishVilla 3/lvthree5.jpg"
-import OPAL5 from "../assets/villas/opal/opal5.jpg"
-import HERMES1 from "../assets/villas/hermesvilla/hermes1.jpg"
-import RAMNEW1 from "../assets/villas/ramnewwatervilla/ramnew1.jpg"
-import ROOFTOP1 from "../assets/villas/rooftopvilla/rooftop1.jpg"
-
-// Villa image mapping for each villa type
+// Fallback paths (live cover images come from coverForName via Supabase)
 const villaImageMap = {
-  "Amrith Palace": AP1,
-  "East Coast Villa": EC1,
-  "Empire Anand Villa Samudra": anandvilla1,
-  "Ram Water Villa": RW1,
-  "Lavish Villa I": LAV1,
-  "Lavish Villa II": LAV2,
-  "Lavish Villa III": LAV3,
-  "Opal Villa": OPAL5,
-  "Opal": OPAL5,
-  "Hermes Villa 4Bhk": HERMES1,
-  "Ram New Water Villa 5Bhk": RAMNEW1,
-  "Rooftop Villa 2Bhk": ROOFTOP1,
-  "default": AP1  // Default image if no match found
+  "Amrith Palace": "/AmrithPalace/AP8.jpg",
+  "East Coast Villa": "/eastcoastvilla/EC1.jpg",
+  "Empire Anand Villa Samudra": "/empireanandvillasamudra/anandvilla1.jpg",
+  "Ram Water Villa": "/ramwatervilla/RW1.jpg",
+  "Lavish Villa I": "/LavishVilla 1/lvone18.jpg",
+  "Lavish Villa II": "/LavishVilla 2/lvtwo22.jpg",
+  "Lavish Villa III": "/LavishVilla 3/lvthree5.jpg",
+  "Opal Villa": "/opal/opal5.jpg",
+  "Opal": "/opal/opal5.jpg",
+  "Hermes Villa 4Bhk": "/hermesvilla/hermes1.jpg",
+  "Ram New Water Villa 5Bhk": "/ramnewwatervilla/ramnew1.jpg",
+  "Rooftop Villa 2Bhk": "/rooftopvilla/rooftop1.jpg",
+  "default": "/AmrithPalace/AP8.jpg",
 };
 
 // Helper function to find the appropriate villa image
@@ -77,18 +66,30 @@ const getVillaImage = (villaName) => {
   return "/placeholder.svg";
 };
 
+const bookingsSwrCache = new Map(); // `${filter}:${page}` -> { bookings, pagination }
+if (typeof window !== "undefined") {
+  window.addEventListener("luxor:auth-clear", () => {
+    bookingsSwrCache.clear();
+  });
+  window.addEventListener("luxor:bookings-invalidate", () => {
+    bookingsSwrCache.clear();
+  });
+}
+
 const MyBookings = () => {
-  const [bookings, setBookings] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const VALID_FILTERS = ['all', 'confirmed', 'pending', 'cancelled', 'completed', 'expired'];
-  const [activeFilter, setActiveFilter] = useState(
-    VALID_FILTERS.includes(searchParams.get('status')) ? searchParams.get('status') : 'all'
-  );
-  const [page, setPage] = useState(Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1));
+  const [showSidebar, setShowSidebar] = useState(false);
+  const initialFilter = VALID_FILTERS.includes(searchParams.get('status')) ? searchParams.get('status') : 'all';
+  const initialPage = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
   const PAGE_SIZE = 5;
-  const [pagination, setPagination] = useState({ page: 1, pageSize: PAGE_SIZE, total: 0, hasMore: false });
+  const initialCached = bookingsSwrCache.get(`${initialFilter}:${initialPage}`);
+  const [activeFilter, setActiveFilter] = useState(initialFilter);
+  const [page, setPage] = useState(initialPage);
+  const [bookings, setBookings] = useState(() => initialCached?.bookings || []);
+  const [loading, setLoading] = useState(() => !initialCached);
+  const [error, setError] = useState(null);
+  const [pagination, setPagination] = useState(() => initialCached?.pagination || { page: initialPage, pageSize: PAGE_SIZE, total: 0, hasMore: false });
   const navigate = useNavigate();
   const { authToken, logout, loggingOutRef } = useAuth();
   const coverMap = useVillaCoverMap();
@@ -148,24 +149,26 @@ const MyBookings = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isServerDown]);
 
-  const bookingsRef = useRef([]);
+  const bookingsRef = useRef(initialCached?.bookings || []);
   const fetchSeqRef = useRef(0);
 
   const fetchBookings = async () => {
     const seq = ++fetchSeqRef.current;
-    if (bookingsRef.current.length === 0) setLoading(true);
+    setLoading(true);
     setError(null);
 
     try {
       const token = localStorage.getItem('authToken');
 
       if (!token) {
-        throw new Error('No authentication token found. Please log in again.');
+        throw new Error('Your session has expired. Please sign in again.');
       }
 
       const statusQuery = activeFilter && activeFilter !== 'all' ? `&status=${encodeURIComponent(activeFilter)}` : '';
       const response = await fetch(`${API_BASE_URL}/api/bookings/my?page=${page}&pageSize=${PAGE_SIZE}${statusQuery}`, {
         method: 'GET',
+        cache: 'no-store',
+        credentials: 'include',
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
@@ -183,7 +186,7 @@ const MyBookings = () => {
           return;
         }
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || 'Failed to fetch bookings');
+        throw new Error(errorData.error || 'Unable to load your bookings right now. Please try again.');
       }
 
       const data = await response.json();
@@ -203,6 +206,7 @@ const MyBookings = () => {
         return;
       }
       bookingsRef.current = allBookings;
+      bookingsSwrCache.set(`${activeFilter}:${page}`, { bookings: allBookings, pagination: meta });
       setBookings(allBookings);
       setPagination(meta);
     } catch (err) {
@@ -219,6 +223,15 @@ const MyBookings = () => {
     // The backend filters by status, so every tab covers the full booking
     // history. Reset to page 1 when the tab changes.
     setPage(1);
+  };
+
+  const formatTimestampIST = (ts) => {
+    if (!ts) return "Not specified";
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "Not specified";
+    const datePart = d.toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Kolkata' });
+    const timePart = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).toUpperCase();
+    return `${datePart} · ${timePart}`;
   };
 
   // Stay dates are stored date-only at UTC midnight; render them in UTC so
@@ -293,19 +306,40 @@ const MyBookings = () => {
   // Enhanced loading state with more feedback
   if (loading) {
     return (
-      <div className="min-h-screen pt-28 flex flex-col items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-16 w-16 border-4 border-yellow-500 border-t-transparent mb-4"></div>
-        <p className="text-yellow-600">Loading your booking details...</p>
-      </div>
+      <>
+        <div className="md:hidden min-h-screen bg-[#FAF8F5] px-4 pt-5 pb-28 space-y-4" style={{ fontFamily: "'Outfit', sans-serif" }}>
+          <div className="h-10 w-44 rounded-full bg-[#ECE6DA] animate-pulse" />
+          <div className="flex gap-2">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-9 w-24 rounded-full bg-[#ECE6DA] animate-pulse shrink-0" />
+            ))}
+          </div>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-44 rounded-[24px] bg-[#ECE6DA] animate-pulse" />
+          ))}
+        </div>
+        <div className="hidden md:flex min-h-[45vh] pt-20 items-center justify-center">
+          <Spinner />
+        </div>
+      </>
     );
   }
 
   // Enhanced error state with retry button
   if (error && bookings.length === 0) {
     return (
-      <div className="min-h-screen pt-28 px-4 md:px-16 lg:px-24 xl:px-32 bg-gray-50">
+      <div className="min-h-screen pt-6 md:pt-28 px-4 md:px-16 lg:px-24 xl:px-32 bg-gray-50">
+        <div className="md:hidden mb-4">
+          <button
+            type="button"
+            onClick={() => navigate('/home')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-gray-200 text-sm font-medium text-gray-800 shadow-sm"
+          >
+            Back to Home
+          </button>
+        </div>
         <div className="bg-white border border-red-200 p-6 rounded-xl text-gray-800 shadow-lg">
-          <h2 className="text-2xl font-bold mb-4 text-red-600">Error Loading Bookings</h2>
+          <h2 className="text-2xl font-bold mb-4 text-red-600">Couldn't Load Bookings</h2>
           <p className="mb-4 text-gray-600">{error}</p>
           <div className="flex flex-col sm:flex-row gap-4">
             <button 
@@ -326,8 +360,215 @@ const MyBookings = () => {
     );
   }
 
+  const MOBILE_STATUS_CHIPS = [
+    { id: 'all', label: 'All' },
+    { id: 'confirmed', label: 'Confirmed' },
+    { id: 'pending', label: 'Pending' },
+    { id: 'completed', label: 'Completed' },
+    { id: 'cancelled', label: 'Cancelled' },
+    { id: 'expired', label: 'Expired' },
+  ];
+
+  const mobileStatusStyle = (status) => {
+    const s = String(status || '').toLowerCase();
+    if (s === 'confirmed') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    if (s === 'pending') return 'bg-amber-50 text-[#9F7514] border-amber-200';
+    if (s === 'cancelled') return 'bg-red-50 text-red-600 border-red-200';
+    if (s === 'completed') return 'bg-blue-50 text-blue-700 border-blue-200';
+    if (s === 'expired') return 'bg-orange-50 text-orange-700 border-orange-200';
+    return 'bg-gray-100 text-gray-700 border-gray-200';
+  };
+
   return (
-    <div className="min-h-screen pt-28 px-4 md:px-16 lg:px-24 xl:px-32 pb-16 bg-gray-50 relative">
+    <>
+      {/* Mobile-Only District-style Frosted Glass My Bookings View */}
+      <div
+        className="md:hidden min-h-screen bg-[#FAF8F5] text-[#1A1A1A] pb-28 relative overflow-x-clip"
+        style={{ fontFamily: "'Outfit', sans-serif" }}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 left-0 right-0 h-64 bg-gradient-to-b from-[#F5E7C1]/50 via-[#FAF4E6]/25 to-transparent"
+        />
+
+        <header className="sticky top-0 z-30 bg-[#FAF8F5]/80 backdrop-blur-xl border-b border-white/75">
+          <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowSidebar(true)}
+                aria-label="Open menu drawer"
+                className="w-10 h-10 rounded-full luxor-glass flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+              >
+                <Menu className="w-[18px] h-[18px] text-[#1A1A1A]" />
+              </button>
+              <div>
+                <h1 className="text-[18px] font-bold tracking-[-0.02em] leading-tight">
+                  My Bookings
+                </h1>
+                <p className="text-[11.5px] text-[#70685A]">
+                  {pagination.total || bookings.length} {(pagination.total || bookings.length) === 1 ? 'stay' : 'stays'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="px-3.5 py-2 rounded-full luxor-glass text-[12px] font-semibold text-[#9F7514] active:scale-95 transition-transform"
+            >
+              Explore
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto px-4 pb-3 no-scrollbar">
+            {MOBILE_STATUS_CHIPS.map((chip) => {
+              const active = activeFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => filterBookings(chip.id)}
+                  className={`px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold whitespace-nowrap shrink-0 transition-all ${
+                    active
+                      ? 'bg-gradient-to-r from-[#D4AF37] to-[#B88A1E] text-white shadow-[0_4px_12px_rgba(184,138,30,0.28)]'
+                      : 'luxor-glass text-[#3F392F]'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+
+        <div className="px-4 pt-4 space-y-3.5 relative z-10">
+          {error && (
+            <div className="rounded-2xl luxor-glass-strong p-4 text-center border border-red-200">
+              <p className="text-xs text-red-600 mb-2">{error}</p>
+              <button
+                type="button"
+                onClick={fetchBookings}
+                className="px-4 py-1.5 rounded-full bg-[#1A1A1A] text-white text-xs font-semibold"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {bookings.length === 0 ? (
+            <div className="rounded-[24px] luxor-glass-strong p-7 text-center mt-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#D4AF37]/15 text-[#9F7514] flex items-center justify-center mx-auto mb-3">
+                <Ticket className="w-6 h-6" />
+              </div>
+              <h2 className="text-[16px] font-bold text-[#1A1A1A] mb-1">
+                No {activeFilter !== 'all' ? activeFilter : ''} bookings yet
+              </h2>
+              <p className="text-[12.5px] text-[#7A746A] mb-4">
+                When you book a villa, your e-pass and stay details will appear here.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white text-[13px] font-bold shadow-[0_6px_16px_rgba(184,138,30,0.3)]"
+              >
+                Browse Villas
+              </button>
+            </div>
+          ) : (
+            bookings.map((booking) => {
+              const bid = booking.id ?? booking._id;
+              return (
+                <div
+                  key={`m-${bid}`}
+                  className="luxor-glass-strong rounded-[24px] overflow-hidden"
+                >
+                  <div className="p-3.5 flex items-center gap-3">
+                    <img
+                      src={coverSrc(booking.villaName, true)}
+                      alt={booking.villaName || 'Villa'}
+                      loading="lazy"
+                      className="w-20 h-20 rounded-2xl object-cover shrink-0 bg-[#ECE6DA]"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <h2 className="text-[15.5px] font-bold text-[#1A1A1A] truncate">
+                          {booking.villaName || 'Villa'}
+                        </h2>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border capitalize shrink-0 ${mobileStatusStyle(booking.status)}`}>
+                          {booking.status || 'pending'}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-[#70685A] flex items-center gap-1 mt-0.5 truncate">
+                        <MapPin className="w-3 h-3 text-[#B88A1E] shrink-0" />
+                        <span className="truncate">{booking.location || 'Chennai'}</span>
+                      </p>
+                      <p className="text-[11px] text-[#8C8373] mt-1 font-medium">
+                        Ref #{getBookingRef(booking)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mx-3.5 py-2.5 border-t border-dashed border-[#DFD6C3] grid grid-cols-2 gap-2 text-[12px]">
+                    <div>
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#8C8373]">
+                        Check-in
+                      </span>
+                      <span className="font-bold text-[#1A1A1A]">{formatDate(booking.checkIn)}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#8C8373]">
+                        Check-out
+                      </span>
+                      <span className="font-bold text-[#1A1A1A]">{formatDate(booking.checkOut)}</span>
+                    </div>
+                  </div>
+
+                  <div className="px-3.5 py-3 bg-white/50 border-t border-[#EDE6D8] flex items-center justify-between gap-2">
+                    <div>
+                      <span className="block text-[10px] text-[#7A746A]">
+                        {Number(booking.guests) > 0 ? `${booking.guests} Guest${booking.guests === 1 ? '' : 's'}` : 'Stay total'}
+                        {Number(booking.totalDays) > 0 ? ` · ${booking.totalDays}N` : ''}
+                      </span>
+                      <span className="text-[15px] font-bold text-[#9F7514]">
+                        {booking.totalAmount > 0 ? `₹${booking.totalAmount.toLocaleString('en-IN')}` : '—'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`/booking/${bid}`, {
+                          state: {
+                            bookingId: bid,
+                            villaName: booking.villaName,
+                            villaImage: coverSrc(booking.villaName),
+                          },
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full text-[#9F7514] hover:text-[#7A5810] active:scale-95 transition-transform text-[12.5px] font-bold"
+                    >
+                      <span>View Details</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+
+          <div className="pt-1">
+            <PaginationControls {...pagination} onPageChange={setPage} />
+          </div>
+        </div>
+
+        <MobileSidebarDrawer
+          isOpen={showSidebar}
+          onClose={() => setShowSidebar(false)}
+        />
+      </div>
+
+      {/* Desktop View (unchanged) */}
+      <div className="hidden md:block min-h-screen pt-28 px-4 md:px-16 lg:px-24 xl:px-32 pb-16 bg-gray-50 relative">
       {/* Light pattern overlay */}
       <div className="absolute top-0 right-0 w-full h-full bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MCIgaGVpZ2h0PSI2MCIgdmlld0JveD0iMCAwIDYwIDYwIj48cGF0aCBkPSJNMzAgNTIuNWwtNS01LTUtNSAxMC0xMCAxMCAxMC01IDV6IiBmaWxsPSIjMEYxNzJBIiBmaWxsLW9wYWNpdHk9IjAuMDUiLz48L3N2Zz4=')] opacity-20 pointer-events-none"></div>
       
@@ -558,7 +799,6 @@ const MyBookings = () => {
                         <p className="font-medium text-gray-800" title={booking.id ?? booking._id}>
                           #{getBookingRef(booking)}
                         </p>
-                        <p className="text-[10px] text-gray-400 font-mono break-all mt-0.5">{booking.id ?? booking._id}</p>
                       </div>
 
                       <div className="bg-gray-50 p-3 rounded-lg border border-gray-100">
@@ -568,8 +808,8 @@ const MyBookings = () => {
                     </div>
 
                     {booking.createdAt && (
-                      <p className="text-xs text-gray-400 mt-2">
-                        Booked on {formatDate(booking.createdAt)} · {new Date(booking.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).toUpperCase()}
+                      <p className="text-xs text-gray-500 mt-2">
+                        Booked on {formatTimestampIST(booking.createdAt)}
                       </p>
                     )}
 
@@ -624,6 +864,7 @@ const MyBookings = () => {
         <PaginationControls {...pagination} onPageChange={setPage} />
       </div>
     </div>
+    </>
   );
 };
 

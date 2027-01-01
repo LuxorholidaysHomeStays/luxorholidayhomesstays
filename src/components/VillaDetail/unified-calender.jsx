@@ -10,8 +10,8 @@ import { useServerRecovery } from "../../context/ServerStatusContext"
 const formatPrice = (price) => {
   const num = Number(price);
   if (!num || isNaN(num) || num <= 0) return "—";
-  const formattedPrice = Math.round(num / 1000);
-  return `₹${formattedPrice}k`;
+  const k = num / 1000;
+  return `₹${Number.isInteger(k) ? k : Number(k.toFixed(1))}k`;
 };
 
 // Fallback price mapping if backend data isn't available
@@ -192,14 +192,14 @@ export default function UnifiedCalendar({
   const getDateBlockInfo = (date) => {
     if (!activeBlockedDates || activeBlockedDates.length === 0) return { isBlocked: false, type: null, reason: null };
 
-    const currentDate = new Date(date)
+    const currentDate = parseDay(date) || new Date(date)
     currentDate.setHours(0, 0, 0, 0) // Normalize time part for comparison
 
     const blockInfo = activeBlockedDates.find((blockedRange) => {
       // Handle potential date format issues
-      const checkIn = new Date(blockedRange.checkIn)
+      const checkIn = parseDay(blockedRange.checkIn) || new Date(blockedRange.checkIn)
       checkIn.setHours(0, 0, 0, 0)
-      const checkOut = new Date(blockedRange.checkOut)
+      const checkOut = parseDay(blockedRange.checkOut) || new Date(blockedRange.checkOut)
       checkOut.setHours(0, 0, 0, 0)
 
       // Half-open range: the backend stores check_out as the day the villa is
@@ -246,12 +246,12 @@ export default function UnifiedCalendar({
 
   // Helper function to check if a date range overlaps with any blocked dates
   const doesRangeOverlapBlocked = (startDate, endDate) => {
-    const start = new Date(startDate)
-    const end = new Date(endDate)
+    const start = parseDay(startDate) || new Date(startDate)
+    const end = parseDay(endDate) || new Date(endDate)
 
     return activeBlockedDates.some((blockedRange) => {
-      const blockedStart = new Date(blockedRange.checkIn)
-      const blockedEnd = new Date(blockedRange.checkOut)
+      const blockedStart = parseDay(blockedRange.checkIn) || new Date(blockedRange.checkIn)
+      const blockedEnd = parseDay(blockedRange.checkOut) || new Date(blockedRange.checkOut)
 
       // Half-open overlap test, matching the backend's
       // `check_in < ? AND check_out > ?`: touching ranges (one stay's check-out
@@ -268,9 +268,12 @@ export default function UnifiedCalendar({
     // Past dates cannot be selected.
     if (date < today) return
 
-    // Blocked (booked / admin-blocked / held) and package-restricted dates
-    // are not selectable — explain why instead of failing silently.
-    if (isDateBlocked(date)) {
+    // In checkout mode after selecting check-in, a blocked/booked check-in day
+    // (or Friday after Thursday midweek) is still valid as check-out because
+    // [checkIn, checkOut) is half-open. Only reject blocked days in checkin mode
+    // (or when clicking a date <= tempCheckIn).
+    const isSelectingCheckoutAfterCheckin = selectionMode === "checkout" && tempCheckIn && dateStr > tempCheckIn
+    if (!isSelectingCheckoutAfterCheckin && isDateBlocked(date)) {
       const info = getDateBlockInfo(date)
       if (info.isBlocked) {
         if (info.type === "lock") {
@@ -314,6 +317,7 @@ export default function UnifiedCalendar({
         const minNights = selectedPackage === "midweek_family" ? 3 : 2
         if (nights < minNights) {
           setCalendarMessage(`This package requires a minimum stay of ${minNights} nights.`)
+          setTempCheckOut("")
           return
         }
 
@@ -325,11 +329,13 @@ export default function UnifiedCalendar({
           if (selectedPackage === "midweek_couple_regular" || selectedPackage === "midweek_couple_horizon") {
             if (day === 5 || day === 6 || day === 0) {
               setCalendarMessage("Midweek Couple's Retreat stays run Monday to Thursday nights only — Friday to Sunday nights aren't included.")
+              setTempCheckOut("")
               return
             }
           } else if (selectedPackage === "midweek_family") {
             if (day === 5 || day === 6) {
               setCalendarMessage("Midweek Family Stay runs Sunday to Thursday nights — Friday and Saturday nights aren't included.")
+              setTempCheckOut("")
               return
             }
           }
@@ -337,11 +343,13 @@ export default function UnifiedCalendar({
       }
 
       if (doesRangeOverlapBlocked(finalCheckIn, finalCheckOut)) {
-        const selStart = new Date(finalCheckIn)
-        const selEnd = new Date(finalCheckOut)
+        const selStart = parseDay(finalCheckIn) || new Date(finalCheckIn)
+        const selEnd = parseDay(finalCheckOut) || new Date(finalCheckOut)
         const overlapsLock = activeBlockedDates.some((b) => {
           if (b.type !== "lock") return false
-          return selStart < new Date(b.checkOut) && new Date(b.checkIn) < selEnd
+          const bStart = parseDay(b.checkIn) || new Date(b.checkIn)
+          const bEnd = parseDay(b.checkOut) || new Date(b.checkOut)
+          return selStart < bEnd && bStart < selEnd
         })
         setCalendarMessage(overlapsLock
           ? "Those dates are temporarily on hold right now. Please choose different dates or try again in a few minutes."
@@ -654,7 +662,7 @@ export default function UnifiedCalendar({
           {isMidweekPackage && (
             <div className="flex items-center gap-1 text-xs mr-1">
               <div className="w-3 h-3 bg-gray-200 border border-gray-300 rounded opacity-60" />
-              <span className="text-gray-500">Not Applicable</span>
+              <span className="text-gray-500">Not in package</span>
             </div>
           )}
           <div className="flex items-center gap-1 text-xs mr-1">
@@ -736,7 +744,9 @@ export default function UnifiedCalendar({
                 <div className="flex items-center">
                   <span className="text-xs text-gray-500 mr-1">Weekend:</span>
                   <span className="text-sm font-medium text-yellow-700">
-                    {formatPrice(villa.weekendprice || villa.weekendPrice || getPriceForDate(new Date(new Date().setDate(new Date().getDate() + (7 - new Date().getDay())))))}
+                    {isOpalVilla
+                      ? "Fri/Sun ₹45k · Sat ₹65k"
+                      : formatPrice(villa.weekendprice || villa.weekendPrice || getPriceForDate(new Date(new Date().setDate(new Date().getDate() + (7 - new Date().getDay())))))}
                     <span className="text-[8px] ml-0.5 text-yellow-600">★</span>
                   </span>
                 </div>

@@ -13,15 +13,21 @@ import {
   CreditCard,
   ArrowLeft,
   CheckCircle2,
+  ChevronRight,
   Lock,
+  Sparkles,
+  Tag,
+  Ticket,
+  X,
 } from "lucide-react"
 import { useAuth } from "../context/AuthContext"
 import { useServerRecovery } from "../context/ServerStatusContext"
-import { api, friendlyErrorMessage } from "../utils/apiClient"
+import { api, fetchQuoteCached, friendlyErrorMessage } from "../utils/apiClient"
 import { useVillaCoverMap, coverForName } from "../utils/villaImageUtils"
 import { API_BASE_URL, requireApiBaseUrl } from "../config/api"
 import { countryCodes } from "../utils/countryCodes"
 import { parseDay } from "../utils/date"
+import MobileCalendarDrawer from "../components/MobileCalendarDrawer"
 
 const villaImageMap = {
   "Amrith Palace": "/AmrithPalace/AP8.jpg",
@@ -202,6 +208,47 @@ export default function BookingReview() {
   // genuinely over (slot released): show the expired state. A fresh hold is
   // only ever created by an explicit user action (new selection / Extend),
   // never silently by a refresh or by this timer.
+  const expiredHandledRef = useRef(false)
+
+  const handleHoldExpired = (fallbackVillaId) => {
+    if (expiredHandledRef.current) return
+    expiredHandledRef.current = true
+    if (timerRef.current) clearInterval(timerRef.current)
+    setHoldConfirmed(false)
+    setHoldRenewFailed(true)
+    const activeLockId = lockIdRef.current
+    if (activeLockId && API_BASE_URL) {
+      const token = localStorage.getItem("authToken")
+      if (token) {
+        fetch(`${API_BASE_URL}/api/booking-locks/${activeLockId}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+          keepalive: true,
+        }).catch(() => {})
+      }
+      lockIdRef.current = null
+    }
+    try {
+      if (holdKeyRef.current) localStorage.removeItem(holdKeyRef.current)
+      localStorage.removeItem("pendingBookingReview")
+      localStorage.removeItem("pendingBookingData")
+    } catch {
+      /* storage unavailable */
+    }
+    toast.warning("Your reservation hold expired. Please select your dates again.")
+    const targetId =
+      fallbackVillaId ||
+      lockPayloadRef.current?.villaId ||
+      bookingData?.villaId ||
+      bookingData?.id ||
+      bookingData?._id
+    if (targetId) {
+      navigate(`/villa/${encodeURIComponent(targetId)}`, { replace: true })
+    } else {
+      navigate("/", { replace: true })
+    }
+  }
+
   const startHoldCountdown = (expiryMs) => {
     if (timerRef.current) clearInterval(timerRef.current)
     timerRef.current = setInterval(() => {
@@ -209,8 +256,7 @@ export default function BookingReview() {
       setTimeLeft(remaining)
       if (remaining <= 0) {
         clearInterval(timerRef.current)
-        setHoldConfirmed(false)
-        setHoldRenewFailed(true)
+        handleHoldExpired()
       }
     }, 1000)
   }
@@ -283,6 +329,11 @@ export default function BookingReview() {
   }
 
   useEffect(() => {
+    const searchParams = new URLSearchParams(location.search)
+    if (searchParams.get("razorpay_payment_id") && searchParams.get("razorpay_order_id")) {
+      return
+    }
+
     // Auth check
     const token = authToken || localStorage.getItem("authToken")
     if (!isAuthenticated && !token) {
@@ -308,7 +359,20 @@ export default function BookingReview() {
       }
     }
 
-    if (data) {
+    const hasRequiredFields = Boolean(
+      data &&
+      (data.villaId || data.id || data._id) &&
+      (data.checkInDate || data.checkIn) &&
+      (data.checkOutDate || data.checkOut)
+    )
+
+    if (!hasRequiredFields) {
+      toast.error("No active booking found. Please select a villa and dates to book.")
+      navigate("/")
+      return
+    }
+
+    {
       setBookingData(data)
       setGuestName(getCleanName(data.guestName, user))
       setGuestEmail(getCleanEmail(data.email, user))
@@ -362,20 +426,27 @@ export default function BookingReview() {
           const storedNow = Number(localStorage.getItem(holdKeyRef.current))
           if (!isNaN(storedNow) && storedNow > 0 && storedNow <= Date.now()) {
             setTimeLeft(0)
-            setHoldConfirmed(false)
-            setHoldRenewFailed(true)
             lockRetryRef.current = null
+            handleHoldExpired(data?.villaId || data?.id || data?._id)
             return
           }
           requireApiBaseUrl()
-          const lockResponse = await fetch(`${API_BASE_URL}/api/booking-locks`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify(lockPayloadRef.current),
-          })
+          const lockAbort = new AbortController()
+          const lockTimer = window.setTimeout(() => lockAbort.abort(), 8000)
+          let lockResponse
+          try {
+            lockResponse = await fetch(`${API_BASE_URL}/api/booking-locks`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify(lockPayloadRef.current),
+              signal: lockAbort.signal,
+            })
+          } finally {
+            window.clearTimeout(lockTimer)
+          }
           if (lockResponse.ok) {
             const lockData = await lockResponse.json()
             const newLockId = lockData.id || lockData.lock?.id
@@ -435,9 +506,6 @@ export default function BookingReview() {
       if (!holdAlreadyExpired) {
         createLock()
       }
-    } else {
-      toast.error("No active booking found. Please select a villa to book.")
-      navigate("/")
     }
 
     // Countdown seeding: while the original hold is still valid, keep
@@ -449,8 +517,7 @@ export default function BookingReview() {
     const seededExpiry = Number(localStorage.getItem(holdKey))
     if (!isNaN(seededExpiry) && seededExpiry > 0 && seededExpiry <= Date.now()) {
       setTimeLeft(0)
-      setHoldConfirmed(false)
-      setHoldRenewFailed(true)
+      handleHoldExpired(lockPayloadRef.current?.villaId)
     } else if (!isNaN(seededExpiry) && seededExpiry > Date.now()) {
       setHoldConfirmed(true)
       setTimeLeft(Math.max(0, Math.floor((seededExpiry - Date.now()) / 1000)))
@@ -462,10 +529,11 @@ export default function BookingReview() {
       lockRetryRef.current = null
       // Release server-side lock on unmount (ref: state here would be stale)
       const activeLockId = lockIdRef.current
-      if (activeLockId) {
+      if (activeLockId && API_BASE_URL) {
         fetch(`${API_BASE_URL}/api/booking-locks/${activeLockId}`, {
           method: "DELETE",
           headers: { Authorization: `Bearer ${token}` },
+          keepalive: true,
         }).catch((e) => console.warn("Failed to release lock on unmount:", e))
       }
     }
@@ -514,9 +582,69 @@ export default function BookingReview() {
   // after the guest pays in GPay/PhonePe/Paytm. Verify server-side (the
   // backend re-checks the signature and amount) and continue to My Bookings.
   const paymentReturnHandledRef = useRef(false)
+  const [verifyingPaymentReturn, setVerifyingPaymentReturn] = useState(false)
+  const [confirmingBooking, setConfirmingBooking] = useState(false)
+  const [paymentReturnError, setPaymentReturnError] = useState("")
+
+  const verifyMobilePaymentReturn = async ({ paymentId, orderId, signature, context }) => {
+    setVerifyingPaymentReturn(true)
+    setPaymentReturnError("")
+    try {
+      requireApiBaseUrl()
+      const token = authToken || localStorage.getItem("authToken")
+      const res = await fetch(`${API_BASE_URL}/api/payments/verify`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ...(context?.bookingId ? { bookingId: String(context.bookingId) } : {}),
+          ...(context?.address ? { bookingData: { address: context.address } } : {}),
+          razorpay_order_id: orderId,
+          razorpay_payment_id: paymentId,
+          razorpay_signature: signature,
+        }),
+      })
+      const result = await res.json().catch(() => ({}))
+      if (res.status === 401) {
+        await handleSessionExpired(window.location.pathname + window.location.search)
+        return
+      }
+      if (res.ok && result.success === true) {
+        window.history.replaceState({}, "", window.location.pathname)
+        sessionStorage.removeItem("razorpayVerifyContext")
+        localStorage.removeItem("razorpayVerifyContext")
+        localStorage.removeItem("pendingBookingReview")
+        localStorage.removeItem("pendingBookingData")
+        toast.success("Payment successful! Your luxury stay is confirmed.")
+        navigate("/my-bookings", { replace: true })
+      } else {
+        const msg = result.error || result.message || "Payment verification failed. Please check My Bookings or contact support."
+        setPaymentReturnError(msg)
+        toast.error(msg)
+      }
+    } catch (err) {
+      const msg = friendlyErrorMessage(err, "Payment verification failed. Please check My Bookings or contact support.")
+      setPaymentReturnError(msg)
+      toast.error(msg)
+    } finally {
+      setVerifyingPaymentReturn(false)
+    }
+  }
+
   useEffect(() => {
     if (paymentReturnHandledRef.current) return
     const params = new URLSearchParams(location.search)
+    const paymentError = params.get("payment_error")
+    if (paymentError) {
+      paymentReturnHandledRef.current = true
+      window.history.replaceState({}, "", window.location.pathname)
+      sessionStorage.removeItem("razorpayVerifyContext")
+      localStorage.removeItem("razorpayVerifyContext")
+      toast.error(paymentError)
+      return
+    }
     const paymentId = params.get("razorpay_payment_id")
     const orderId = params.get("razorpay_order_id")
     const signature = params.get("razorpay_signature")
@@ -524,49 +652,16 @@ export default function BookingReview() {
     paymentReturnHandledRef.current = true
 
     let context = null
-    try { context = JSON.parse(sessionStorage.getItem("razorpayVerifyContext") || "null") } catch { context = null }
-    window.history.replaceState({}, "", window.location.pathname)
-    if (!context?.bookingId) {
-      toast.error("We couldn't match this payment to a booking on this device. Please check My Bookings — if money was deducted, contact support with your payment ID.")
-      return
+    try {
+      context = JSON.parse(
+        sessionStorage.getItem("razorpayVerifyContext") ||
+        localStorage.getItem("razorpayVerifyContext") ||
+        "null"
+      )
+    } catch {
+      context = null
     }
-    sessionStorage.removeItem("razorpayVerifyContext")
-
-    ;(async () => {
-      try {
-        requireApiBaseUrl()
-        const token = localStorage.getItem("authToken")
-        const res = await fetch(`${API_BASE_URL}/api/payments/verify`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            bookingId: String(context.bookingId),
-            bookingData: { address: context.address },
-            razorpay_order_id: orderId,
-            razorpay_payment_id: paymentId,
-            razorpay_signature: signature,
-          }),
-        })
-        const result = await res.json().catch(() => ({}))
-        if (res.status === 401) {
-          await handleSessionExpired()
-          return
-        }
-        if (res.ok && result.success === true) {
-          localStorage.removeItem("pendingBookingReview")
-          localStorage.removeItem("pendingBookingData")
-          toast.success("Payment successful! Your luxury stay is confirmed.")
-          navigate("/my-bookings", { replace: true })
-        } else {
-          toast.error(result.error || result.message || "Payment verification failed. Please check My Bookings or contact support.")
-        }
-      } catch (err) {
-        toast.error(friendlyErrorMessage(err, "Payment verification failed. Please check My Bookings or contact support."))
-      }
-    })()
+    verifyMobilePaymentReturn({ paymentId, orderId, signature, context })
     // Runs once on mount (payment return); navigate/toast are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -581,6 +676,136 @@ export default function BookingReview() {
       toast.info("Reservation hold extended by 5 minutes.")
     } else {
       toast.error("Could not extend the reservation hold — the slot may have been taken or the server is unreachable. Please try again.")
+    }
+  }
+
+  const handleRemoveSelectedStay = () => {
+    const activeLockId = lockIdRef.current
+    if (activeLockId && API_BASE_URL) {
+      const token = localStorage.getItem("authToken")
+      if (token) {
+        fetch(`${API_BASE_URL}/api/booking-locks/${activeLockId}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+          keepalive: true,
+        }).catch(() => {})
+      }
+      lockIdRef.current = null
+    }
+    try {
+      if (holdKeyRef.current) localStorage.removeItem(holdKeyRef.current)
+      localStorage.removeItem("pendingBookingReview")
+      localStorage.removeItem("pendingBookingData")
+    } catch {
+      /* storage unavailable */
+    }
+    const targetId = bookingData?.villaId || bookingData?.id || bookingData?._id
+    if (targetId) {
+      navigate(`/villa/${encodeURIComponent(targetId)}`, { replace: true })
+    } else {
+      navigate("/", { replace: true })
+    }
+  }
+
+  const openChangeDrawer = async () => {
+    setShowChangeDrawer(true)
+    const villaId = bookingData?.villaId || bookingData?.id || bookingData?._id
+    if (!villaId || drawerBlockedDates.length > 0) return
+    try {
+      const [bookRes, adminRes] = await Promise.allSettled([
+        api(`/api/bookings/blocked-dates/${encodeURIComponent(villaId)}`, { auth: false }),
+        api(`/api/blocked-dates/villa/${encodeURIComponent(villaId)}`, { auth: false }),
+      ])
+      const expand = (items, outSet) => {
+        if (!Array.isArray(items)) return
+        for (const item of items) {
+          if (typeof item === "string") {
+            outSet.add(item.slice(0, 10))
+          } else if (item && (item.checkIn || item.startDate) && (item.checkOut || item.endDate)) {
+            const start = parseDay(item.checkIn || item.startDate)
+            const end = parseDay(item.checkOut || item.endDate)
+            if (!start || !end) continue
+            const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+            while (cur < end) {
+              const y = cur.getFullYear()
+              const m = String(cur.getMonth() + 1).padStart(2, "0")
+              const d = String(cur.getDate()).padStart(2, "0")
+              outSet.add(`${y}-${m}-${d}`)
+              cur.setDate(cur.getDate() + 1)
+            }
+          }
+        }
+      }
+      const blockedSet = new Set()
+      if (bookRes.status === "fulfilled") {
+        const d = bookRes.value
+        expand(d?.blockedDates || d?.dates || (Array.isArray(d) ? d : []), blockedSet)
+      }
+      if (adminRes.status === "fulfilled") {
+        const d = adminRes.value
+        expand(d?.blockedDates || d?.dates || (Array.isArray(d) ? d : []), blockedSet)
+      }
+      setDrawerBlockedDates(Array.from(blockedSet))
+    } catch {
+      /* calendar still works; server re-validates on quote & lock */
+    }
+  }
+
+  const handleApplyChangeDates = async ({ checkIn: nextIn, checkOut: nextOut, guests: nextGuests }) => {
+    if (!nextIn || !nextOut || nextOut <= nextIn) {
+      toast.error("Please select valid check-in and check-out dates.")
+      return
+    }
+    const nextAdults = Math.max(1, Number(nextGuests) || totalGuests || 2)
+    const updated = {
+      ...bookingData,
+      checkIn: nextIn,
+      checkInDate: nextIn,
+      checkOut: nextOut,
+      checkOutDate: nextOut,
+      adults: nextAdults,
+      children: 0,
+    }
+    pendingBookingRef.current = null
+    setBookingData(updated)
+    try {
+      localStorage.setItem("pendingBookingReview", JSON.stringify(updated))
+      const rawPending = localStorage.getItem("pendingBookingData")
+      if (rawPending) {
+        const parsed = JSON.parse(rawPending)
+        if (parsed && typeof parsed === "object") {
+          localStorage.setItem("pendingBookingData", JSON.stringify({
+            ...parsed,
+            checkIn: nextIn,
+            checkInDate: nextIn,
+            checkOut: nextOut,
+            checkOutDate: nextOut,
+            adults: nextAdults,
+            children: 0,
+          }))
+        }
+      }
+    } catch {
+      /* storage unavailable */
+    }
+    if (lockPayloadRef.current) {
+      try {
+        if (holdKeyRef.current) localStorage.removeItem(holdKeyRef.current)
+      } catch { /* ignore */ }
+      lockPayloadRef.current = {
+        ...lockPayloadRef.current,
+        checkIn: nextIn,
+        checkOut: nextOut,
+      }
+      holdKeyRef.current = `bookingHoldExpiry:${lockPayloadRef.current.villaId}:${nextIn}:${nextOut}`
+      expiredHandledRef.current = false
+      setHoldConfirmed(false)
+      setSlotTaken(false)
+      setSlotTakenReason("taken")
+      const ok = await renewHold()
+      if (ok) {
+        toast.success("Dates & guests updated.")
+      }
     }
   }
 
@@ -615,8 +840,10 @@ export default function BookingReview() {
   const [pricingError, setPricingError] = useState("")
   const [pricingUnavailable, setPricingUnavailable] = useState(false)
   const [quoteRetry, setQuoteRetry] = useState(0)
+  const [showChangeDrawer, setShowChangeDrawer] = useState(false)
+  const [drawerBlockedDates, setDrawerBlockedDates] = useState([])
 
-  const quoteVillaId = bookingData?.villaId
+  const quoteVillaId = bookingData?.villaId || bookingData?.id || bookingData?._id
   const quoteCheckIn = bookingData?.checkInDate || bookingData?.checkIn
   const quoteCheckOut = bookingData?.checkOutDate || bookingData?.checkOut
   const quotePackage = bookingData?.package
@@ -633,11 +860,10 @@ export default function BookingReview() {
       return
     }
 
-    api("/api/quote", {
-      method: "POST",
-      auth: false,
-      body: { villaId: quoteVillaId, checkIn: quoteCheckIn, checkOut: quoteCheckOut, package: quotePackage, includeHorizonSuite: quoteHorizon },
-    })
+    fetchQuoteCached(
+      { villaId: quoteVillaId, checkIn: quoteCheckIn, checkOut: quoteCheckOut, package: quotePackage, includeHorizonSuite: quoteHorizon },
+      quoteRetry > 0
+    )
       .then((data) => {
         if (cancelled) return
         if (data?.breakdown) {
@@ -686,7 +912,7 @@ export default function BookingReview() {
   // resume (booking-form already stored it; re-save the live state too),
   // clear the stale token, and send the guest to sign-in instead of dead-ending
   // on a raw error toast.
-  const handleSessionExpired = async () => {
+  const handleSessionExpired = async (returnTo = "/booking-review") => {
     // Capture the pending booking before logout() wipes booking state.
     const pending = bookingData
       ? JSON.stringify(bookingData)
@@ -695,10 +921,10 @@ export default function BookingReview() {
     // alone left the in-memory session "authenticated", so /sign-in bounced
     // straight back here.
     await logout()
-    localStorage.setItem("authRedirectUrl", "/booking-review")
+    localStorage.setItem("authRedirectUrl", returnTo)
     if (pending) localStorage.setItem("pendingBookingReview", pending)
     toast.warning("Your session has expired. Please sign in again to continue your booking.")
-    navigate("/sign-in", { state: { from: "/booking-review" }, replace: true })
+    navigate("/sign-in", { state: { from: returnTo }, replace: true })
   }
 
   const paymentInFlightRef = useRef(false)
@@ -709,16 +935,28 @@ export default function BookingReview() {
   }
 
   const handleProceedPayment = async () => {
-    requireApiBaseUrl()
+    try {
+      requireApiBaseUrl()
+    } catch (err) {
+      toast.error(friendlyErrorMessage(err, "Cannot connect to booking server."))
+      return
+    }
 
     if ((timeLeft <= 0 && holdRenewFailed) || !holdConfirmed) {
       // Keep the guest on this page so they can tap Extend 5 Mins instead of
       // being bounced away with no way to recover their selection.
       if (timeLeft <= 0 && holdRenewFailed) {
-        toast.warning("Your 5-minute reservation hold has expired. Tap Extend 5 Mins to hold this slot again, or re-select dates.")
+        handleHoldExpired()
       } else if (slotTaken) {
         toast.warning("Your slot hold isn't confirmed yet. Please retry the hold before paying.")
+      } else {
+        toast.info("Confirming your 5-minute slot hold, please wait a moment.")
       }
+      return
+    }
+
+    if (serverPricing?.customQuote) {
+      toast.info("Stays of 28 nights or longer require a custom quotation. Please call our concierge.")
       return
     }
 
@@ -838,29 +1076,17 @@ export default function BookingReview() {
             return
           }
           const errorData = await bookingRes.json().catch(() => ({}))
-          throw new Error(errorData.error || errorData.message || "Failed to initialize booking.")
+          throw new Error(errorData.error || errorData.message || "Unable to start your booking. Please try again.")
         }
 
         const createdBookingData = await bookingRes.json()
         const bookingRecord = createdBookingData.booking || createdBookingData.data || createdBookingData
         bookingId = bookingRecord?.id || bookingRecord?._id || bookingRecord?.bookingId
         if (!bookingId) {
-          throw new Error("Could not initialize your booking. Please try again.")
+          throw new Error("Could not create your booking. Please try again.")
         }
         pendingBookingRef.current = { id: String(bookingId), key: idempotencyKey }
-
-        // Release booking lock now that we have a booking record
-        if (bookingLockId) {
-          try {
-            await fetch(`${API_BASE_URL}/api/booking-locks/${bookingLockId}`, {
-              method: "DELETE",
-              headers: { Authorization: `Bearer ${token}` },
-            })
-            rememberLockId(null)
-          } catch (e) {
-            console.warn("Failed to release lock after booking:", e)
-          }
-        }
+        rememberLockId(null)
       }
 
       // 2. Create Razorpay order. The backend is the pricing authority: it ignores
@@ -886,7 +1112,7 @@ export default function BookingReview() {
           return
         }
         const errorData = await orderRes.json().catch(() => ({}))
-        throw new Error(errorData.error || errorData.message || "Failed to create payment order.")
+        throw new Error(errorData.error || errorData.message || "Unable to start payment. Please try again.")
       }
 
       const orderData = await orderRes.json()
@@ -895,7 +1121,7 @@ export default function BookingReview() {
       // 3. Launch Razorpay Checkout
       const keyId = orderData.keyId || orderData.key || import.meta.env.VITE_RAZORPAY_KEY
       if (!keyId) {
-        throw new Error("The payment gateway is not configured for this site. Please contact us.")
+        throw new Error("Online payments are temporarily unavailable. Please contact support.")
       }
 
       // Remember which booking this checkout belongs to. On mobile, UPI
@@ -907,7 +1133,9 @@ export default function BookingReview() {
       const isMobileDevice =
         /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
         (navigator.maxTouchPoints > 0 && window.innerWidth < 1024)
-      sessionStorage.setItem("razorpayVerifyContext", JSON.stringify({ bookingId: String(bookingId), address: bookingAddress }))
+      const verifyCtx = JSON.stringify({ bookingId: String(bookingId), address: bookingAddress })
+      sessionStorage.setItem("razorpayVerifyContext", verifyCtx)
+      localStorage.setItem("razorpayVerifyContext", verifyCtx)
 
       const options = {
         key: keyId,
@@ -933,6 +1161,7 @@ export default function BookingReview() {
           color: "#D4AF37",
         },
         handler: async (response) => {
+          setConfirmingBooking(true)
           try {
             // 4. Verify payment
             const verifyRes = await fetch(`${API_BASE_URL}/api/payments/verify`, {
@@ -970,6 +1199,7 @@ export default function BookingReview() {
             console.error("Payment verification failed:", verifyErr)
             toast.error(friendlyErrorMessage(verifyErr, "Payment verification failed. Please contact customer support."))
           } finally {
+            setConfirmingBooking(false)
             finishPayment()
           }
         },
@@ -1002,7 +1232,6 @@ export default function BookingReview() {
 
       rzpInstance.on("payment.failed", (err) => {
         toast.error(err.error?.description || "Payment was not completed.")
-        finishPayment()
       })
     } catch (err) {
       console.error("Booking payment error:", err)
@@ -1011,8 +1240,501 @@ export default function BookingReview() {
     }
   }
 
+  const formatShortDateLabel = (raw) => {
+    const d = parseDay(raw)
+    if (!d) return raw || "—"
+    return d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })
+  }
+
   return (
-    <div className="min-h-screen bg-[#faf8f5] py-10 px-4 sm:px-6 lg:px-8">
+    <>
+      {(confirmingBooking || verifyingPaymentReturn) && (
+        <div
+          className="fixed inset-0 z-[120] bg-[#FAF8F5]/95 backdrop-blur-md flex items-center justify-center p-6"
+          role="status"
+          aria-live="polite"
+          aria-label="We are confirming your booking"
+        >
+          <div className="w-full max-w-sm rounded-[28px] bg-white border border-[#EDE6D8] shadow-[0_20px_50px_rgba(26,26,26,0.12)] p-8 text-center space-y-5">
+            <div className="relative w-16 h-16 mx-auto">
+              <div className="absolute inset-0 rounded-full border-4 border-[#F2E9D2]" />
+              <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#D4AF37] border-r-[#A67C16] animate-spin" />
+              <div className="absolute inset-2.5 rounded-full bg-gradient-to-br from-[#FAF3DF] to-[#F2E4BE] flex items-center justify-center">
+                <Shield className="w-5 h-5 text-[#9F7514] animate-pulse" />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold tracking-[-0.015em] text-[#1A1A1A]">
+                We are confirming your booking
+              </h2>
+              <p className="text-xs text-[#6E675C] leading-relaxed">
+                Verifying your payment and securing your stay. Please do not close this page.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-1.5 pt-1">
+              <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-bounce" style={{ animationDelay: "0ms" }} />
+              <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-bounce" style={{ animationDelay: "150ms" }} />
+              <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-bounce" style={{ animationDelay: "300ms" }} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile-Only Ticket Checkout View (District style, Luxor white & gold glass theme) */}
+      <div
+        className="md:hidden min-h-screen bg-[#FAF8F5] text-[#1A1A1A] pb-32 relative overflow-x-clip"
+        style={{ fontFamily: "'Outfit', sans-serif" }}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 left-0 right-0 h-64 bg-gradient-to-b from-[#F5E7C1]/50 via-[#FAF4E6]/25 to-transparent"
+        />
+
+        {/* Sticky Top Header */}
+        <header className="sticky top-0 z-30 bg-[#FAF8F5]/80 backdrop-blur-xl border-b border-white/75 px-4 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              aria-label="Go back"
+              className="w-9 h-9 rounded-full luxor-glass flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#1A1A1A]" />
+            </button>
+            <h1 className="text-[17px] font-bold tracking-[-0.02em] truncate">
+              Review your booking
+            </h1>
+          </div>
+
+          {renewingHold || (holdConfirmed && !holdRenewFailed) ? (
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50/90 border border-emerald-200 text-emerald-700 text-[12px] font-bold shrink-0"
+              role="status"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>{renewingHold ? "…" : formatTimer(timeLeft)}</span>
+            </div>
+          ) : holdRenewFailed ? (
+            <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-50 border border-red-200 text-red-600 text-[11px] font-bold shrink-0">
+              <Clock className="w-3 h-3" />
+              <span>Expired</span>
+            </div>
+          ) : slotTaken ? (
+            <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-50 border border-red-200 text-red-600 text-[11px] font-bold shrink-0">
+              <Clock className="w-3 h-3" />
+              <span>Hold unavailable</span>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-[#9F7514] text-[12px] font-bold shrink-0">
+              <Clock className="w-3.5 h-3.5 animate-spin" />
+              <span>Reserving…</span>
+            </div>
+          )}
+        </header>
+
+        {verifyingPaymentReturn || paymentReturnError ? (
+          <div className="min-h-[55vh] flex items-center justify-center px-5 relative z-10">
+            <div className="w-full max-w-sm rounded-[24px] bg-white border border-[#ECE6DA] p-6 text-center shadow-sm space-y-4">
+              {verifyingPaymentReturn ? (
+                <>
+                  <div className="w-9 h-9 mx-auto rounded-full border-[3px] border-[#E8DFC8] border-t-[#B88A1E] animate-spin" role="status" aria-label="Confirming payment" />
+                  <h2 className="text-[16px] font-bold text-[#1A1A1A]">Confirming your payment…</h2>
+                  <p className="text-[13px] text-[#7A746A]">Please wait while we verify your transaction.</p>
+                </>
+              ) : (
+                <>
+                  <h2 className="text-[16px] font-bold text-red-600">Payment Verification Issue</h2>
+                  <p className="text-[13px] text-[#5C5549]">{paymentReturnError}</p>
+                  <div className="flex flex-col gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const p = new URLSearchParams(location.search)
+                        let ctx = null
+                        try { ctx = JSON.parse(sessionStorage.getItem("razorpayVerifyContext") || localStorage.getItem("razorpayVerifyContext") || "null") } catch { ctx = null }
+                        verifyMobilePaymentReturn({
+                          paymentId: p.get("razorpay_payment_id") || "",
+                          orderId: p.get("razorpay_order_id") || "",
+                          signature: p.get("razorpay_signature") || "",
+                          context: ctx,
+                        })
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white text-[13px] font-bold"
+                    >
+                      Retry Verification
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/my-bookings", { replace: true })}
+                      className="w-full py-2.5 rounded-xl border border-[#E5DEC9] text-[#1A1A1A] text-[13px] font-semibold"
+                    >
+                      Go to My Bookings
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        ) : !serverPricing && !pricingError ? (
+          <div className="min-h-[48vh] flex items-center justify-center relative z-10">
+            <div className="w-7 h-7 rounded-full border-[2.5px] border-[#E8DFC8] border-t-[#B88A1E] animate-spin" role="status" aria-label="Loading" />
+          </div>
+        ) : (
+        <div className="px-4 pt-4 space-y-4 relative z-10">
+          {slotTaken && (
+            <div className="rounded-2xl bg-red-50 border border-red-200 p-3.5 flex items-center justify-between gap-3" role="alert">
+              <p className="text-[12.5px] font-medium text-red-700">
+                {slotTakenReason === "offline"
+                  ? "Cannot reach the booking server right now."
+                  : slotTakenReason === "error"
+                  ? "Could not confirm your slot hold. Please try again."
+                  : "These dates are currently held by another guest."}
+              </p>
+              <button
+                type="button"
+                onClick={() => lockRetryRef.current?.()}
+                className="px-3 py-1.5 rounded-xl bg-red-600 text-white text-[12px] font-bold shrink-0"
+              >
+                Retry hold
+              </button>
+            </div>
+          )}
+
+          {/* Villa Summary Row */}
+          <div className="flex items-center gap-3.5">
+            <img
+              src={getVillaImage(bookingData?.villaName)}
+              alt={bookingData?.villaName || "Villa"}
+              className="w-[68px] h-[68px] rounded-2xl object-cover border border-white shadow-sm shrink-0 bg-[#ECE6DA]"
+              onError={(e) => {
+                if (e.currentTarget.dataset.fbk) return
+                e.currentTarget.dataset.fbk = "1"
+                e.currentTarget.src = "/placeholder.svg"
+              }}
+            />
+            <div className="min-w-0">
+              <h2 className="text-[18px] font-bold tracking-[-0.02em] text-[#1A1A1A] truncate">
+                {bookingData?.villaName || "Luxury Villa"}
+              </h2>
+              <p className="text-[12.5px] text-[#70685A] flex items-center gap-1 mt-0.5 line-clamp-2">
+                <MapPin className="w-3.5 h-3.5 text-[#B88A1E] shrink-0" />
+                <span>{bookingData?.villaLocation || bookingData?.location || "Chennai, Tamil Nadu"}</span>
+              </p>
+            </div>
+          </div>
+
+          {/* Ticket Summary Card */}
+          <div className="luxor-glass-strong rounded-[24px] p-4 space-y-3">
+            <div className="pb-3 border-b border-[#EDE6D8] flex items-center justify-between gap-2">
+              <span className="text-[14px] font-bold text-[#1A1A1A]">
+                {formatShortDateLabel(quoteCheckIn)} | {checkInTimeLabel}
+                <span className="mx-1.5 text-[#B88A1E]">→</span>
+                {formatShortDateLabel(quoteCheckOut)}
+              </span>
+              <button
+                type="button"
+                onClick={handleRemoveSelectedStay}
+                aria-label="Remove selected stay"
+                title="Remove selected stay"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[#7A746A] hover:text-[#1A1A1A] hover:bg-[#F3EDE0] active:scale-95 transition shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[14px] font-semibold text-[#1A1A1A]">
+                  1 × Villa Stay | {totalNights || "—"} {totalNights === 1 ? "Night" : "Nights"}
+                </p>
+                <p className="text-[12px] text-[#7A746A] mt-0.5">
+                  {totalGuests} {totalGuests === 1 ? "Guest" : "Guests"}
+                  {hasHorizonAddon ? " · Horizon Suite included" : ""}
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <p className="text-[15px] font-bold text-[#1A1A1A]">
+                  {serverPricing ? `₹${formatMoney(baseAccommodation)}` : "—"}
+                </p>
+                <button
+                  type="button"
+                  onClick={openChangeDrawer}
+                  className="text-[11.5px] font-medium text-[#9F7514] underline underline-offset-2 mt-0.5"
+                >
+                  Change
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-dashed border-[#DFD6C3] flex items-start gap-2.5">
+              <Ticket className="w-4 h-4 text-[#B88A1E] shrink-0 mt-0.5" />
+              <p className="text-[12px] text-[#5C5549] leading-snug">
+                <span className="font-bold text-[#1A1A1A]">Instant E-Pass:</span>{" "}
+                Confirmation receipt &amp; invoice available right away in My Bookings.
+              </p>
+            </div>
+          </div>
+
+          {/* Savings / Direct Booking Perks Card */}
+          <div className="luxor-glass rounded-[22px] p-4 flex items-center justify-between gap-3 border border-[#D4AF37]/35">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#9F7514]">
+                {offerDiscount > 0 ? "Special Offer Applied" : "Direct Booking Privilege"}
+              </p>
+              <p className="text-[14.5px] font-bold text-[#1A1A1A] mt-0.5 leading-snug">
+                {offerDiscount > 0
+                  ? `You save ₹${formatMoney(offerDiscount)} on this stay`
+                  : "Best price & priority check-in support"}
+              </p>
+              <p className="text-[11.5px] text-[#7A746A] mt-1">
+                Check-out by {checkOutTimeLabel}
+              </p>
+            </div>
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#F7E8BF] to-[#D4AF37]/40 border border-[#D4AF37]/40 flex items-center justify-center shrink-0 shadow-sm">
+              {offerDiscount > 0 ? (
+                <Tag className="w-5 h-5 text-[#9A7113]" />
+              ) : (
+                <Sparkles className="w-5 h-5 text-[#9A7113]" />
+              )}
+            </div>
+          </div>
+
+          {/* Centered Divider: OFFERS / BREAKDOWN */}
+          <div className="flex items-center gap-3 pt-1">
+            <span className="flex-1 h-px bg-[#E5DEC9]" />
+            <span className="text-[11px] font-bold tracking-[0.14em] text-[#8C8373] uppercase">
+              Price Summary
+            </span>
+            <span className="flex-1 h-px bg-[#E5DEC9]" />
+          </div>
+
+          <div className="luxor-glass-strong rounded-[22px] p-4 space-y-2.5 text-[13px]">
+            {pricingError ? (
+              <div className="text-center py-2">
+                <p className="text-xs text-amber-800 mb-2">{pricingError}</p>
+                <button
+                  type="button"
+                  onClick={() => setQuoteRetry((r) => r + 1)}
+                  className="text-xs font-bold text-[#9F7514] underline"
+                >
+                  Retry quote
+                </button>
+              </div>
+            ) : !serverPricing ? (
+              <p className="text-center text-xs text-[#7A746A] py-2">Calculating live total…</p>
+            ) : (
+              <>
+                <div className="flex justify-between text-[#5C5549] gap-2">
+                  <span>Villa stay ({totalNights} night{totalNights === 1 ? "" : "s"})</span>
+                  {offerDiscount > 0 ? (
+                    <span className="text-right">
+                      <span className="line-through text-[#9A9285] mr-1.5">
+                        ₹{formatMoney(baseAccommodation + offerDiscount + (serverPricing?.discountAmount || 0))}
+                      </span>
+                      <span className="font-semibold text-emerald-700">
+                        ₹{formatMoney(baseAccommodation + (serverPricing?.discountAmount || 0))}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-[#1A1A1A]">
+                      ₹{formatMoney(baseAccommodation + (serverPricing?.discountAmount || 0))}
+                    </span>
+                  )}
+                </div>
+                {(serverPricing?.discountAmount || 0) > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-medium">
+                    <span>Length-of-Stay Discount ({Math.round((serverPricing.discountRate || 0) * 100)}%)</span>
+                    <span>−₹{formatMoney(serverPricing.discountAmount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-[#5C5549]">
+                  <span>Service fee (5%)</span>
+                  <span className="font-semibold text-[#1A1A1A]">₹{formatMoney(serviceFee)}</span>
+                </div>
+                <div className="flex justify-between text-[#5C5549]">
+                  <span>Taxes (GST 18%)</span>
+                  <span className="font-semibold text-[#1A1A1A]">₹{formatMoney(taxAmount)}</span>
+                </div>
+                <div className="pt-2.5 border-t border-[#EDE6D8] flex justify-between items-baseline">
+                  <span className="text-[14px] font-bold text-[#1A1A1A]">Total payable</span>
+                  <span className="text-[17px] font-bold text-[#9F7514]">₹{formatMoney(grandTotal)}</span>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Centered Divider: GUEST DETAILS */}
+          <div className="flex items-center gap-3 pt-1">
+            <span className="flex-1 h-px bg-[#E5DEC9]" />
+            <span className="text-[11px] font-bold tracking-[0.14em] text-[#8C8373] uppercase">
+              Guest Details
+            </span>
+            <span className="flex-1 h-px bg-[#E5DEC9]" />
+          </div>
+
+          <div className="luxor-glass-strong rounded-[22px] p-4 space-y-3">
+            <div>
+              <label className="block text-[11.5px] font-semibold text-[#6F685B] mb-1">
+                Full name
+              </label>
+              <input
+                type="text"
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                placeholder="Primary guest name"
+                className="w-full h-11 rounded-xl bg-white/85 border border-[#E5DEC9] px-3.5 text-[13.5px] text-[#1A1A1A] outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11.5px] font-semibold text-[#6F685B] mb-1">
+                Email address
+              </label>
+              <input
+                type="email"
+                value={guestEmail}
+                onChange={(e) => setGuestEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full h-11 rounded-xl bg-white/85 border border-[#E5DEC9] px-3.5 text-[13.5px] text-[#1A1A1A] outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11.5px] font-semibold text-[#6F685B] mb-1">
+                Mobile number
+              </label>
+              <div className="flex gap-2">
+                <select
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                  aria-label="Country dial code"
+                  className="h-11 rounded-xl bg-white/85 border border-[#E5DEC9] px-2 text-[13px] text-[#1A1A1A] outline-none focus:border-[#D4AF37] shrink-0"
+                >
+                  {countryCodes.map((c) => (
+                    <option key={`${c.code}-${c.name}`} value={c.code}>
+                      {c.flag ? `${c.flag} ` : ""}{c.code}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="flex-1 min-w-0 h-11 rounded-xl bg-white/85 border border-[#E5DEC9] px-3.5 text-[13.5px] text-[#1A1A1A] outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11.5px] font-semibold text-[#6F685B] mb-1">
+                Street address
+              </label>
+              <input
+                type="text"
+                value={address.street}
+                onChange={(e) => setAddress((p) => ({ ...p, street: e.target.value }))}
+                placeholder="House no., street name"
+                className="w-full h-11 rounded-xl bg-white/85 border border-[#E5DEC9] px-3.5 text-[13.5px] text-[#1A1A1A] outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11.5px] font-semibold text-[#6F685B] mb-1">
+                  City
+                </label>
+                <input
+                  type="text"
+                  value={address.city}
+                  onChange={(e) => setAddress((p) => ({ ...p, city: e.target.value }))}
+                  placeholder="City"
+                  className="w-full h-11 rounded-xl bg-white/85 border border-[#E5DEC9] px-3.5 text-[13.5px] text-[#1A1A1A] outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11.5px] font-semibold text-[#6F685B] mb-1">
+                  State
+                </label>
+                <input
+                  type="text"
+                  value={address.state}
+                  onChange={(e) => setAddress((p) => ({ ...p, state: e.target.value }))}
+                  placeholder="Tamil Nadu"
+                  className="w-full h-11 rounded-xl bg-white/85 border border-[#E5DEC9] px-3.5 text-[13.5px] text-[#1A1A1A] outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-center text-[#7A746A] px-2">
+            256-bit encrypted checkout via Razorpay ·{" "}
+            <a href="/terms" target="_blank" rel="noreferrer" className="underline text-[#9F7514]">
+              Terms
+            </a>{" "}
+            &amp;{" "}
+            <a href="/privacy" target="_blank" rel="noreferrer" className="underline text-[#9F7514]">
+              Privacy
+            </a>
+          </p>
+        </div>
+
+        )}
+
+        {/* Sticky Bottom Glass Payment Bar (District Ticket Checkout style) */}
+        <div className={`${!serverPricing && !pricingError ? "hidden" : "flex"} md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/88 backdrop-blur-2xl border-t border-[#EDE6D8] shadow-[0_-10px_30px_rgba(26,26,26,0.08)] px-4 py-3 items-center justify-between gap-3`}>
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#7A746A]">
+              <Shield className="w-3 h-3 text-[#B88A1E]" />
+              Pay Using
+            </span>
+            <p className="text-[13px] font-bold text-[#1A1A1A] truncate">
+              Razorpay UPI / Cards
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleProceedPayment}
+            disabled={paymentProcessing || pricingUnavailable || !serverPricing || slotTaken || holdRenewFailed || Boolean(serverPricing?.customQuote)}
+            className="flex items-center gap-3 pl-4 pr-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white shadow-[0_8px_20px_rgba(184,138,30,0.35)] disabled:opacity-60 active:scale-[0.98] transition-transform shrink-0"
+          >
+            <div className="text-left leading-tight">
+              <span className="block text-[9.5px] uppercase tracking-wide text-white/85 font-semibold">
+                Total
+              </span>
+              <span className="text-[13.5px] font-bold">
+                {serverPricing ? `₹${formatMoney(grandTotal)}` : "—"}
+              </span>
+            </div>
+            <span className="h-6 w-px bg-white/30" />
+            <span className="inline-flex items-center gap-1 text-[14px] font-bold">
+              {paymentProcessing ? "Paying…" : "Pay Now"}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {showChangeDrawer && (
+        <div className="md:hidden">
+          <MobileCalendarDrawer
+            isOpen={showChangeDrawer}
+            onClose={() => setShowChangeDrawer(false)}
+            checkIn={quoteCheckIn || ""}
+            checkOut={quoteCheckOut || ""}
+            guests={totalGuests || 2}
+            showGuests={true}
+            maxGuests={Number(bookingData?.maxGuests) || 25}
+            blockedDates={drawerBlockedDates}
+            title="Change dates & guests"
+            onApply={handleApplyChangeDates}
+          />
+        </div>
+      )}
+
+      {/* Desktop View (unchanged) */}
+      <div className="hidden md:block min-h-screen bg-[#faf8f5] py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-6xl mx-auto">
         {/* Navigation back */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
@@ -1035,15 +1757,7 @@ export default function BookingReview() {
           ) : holdRenewFailed ? (
             <div className="flex items-center gap-2 bg-red-50 text-red-600 px-3.5 py-1.5 rounded-full text-xs font-bold border border-red-200" role="status">
               <Clock className="w-3.5 h-3.5" />
-              <span>Hold expired</span>
-              <button
-                type="button"
-                onClick={handleExtendHold}
-                disabled={renewingHold}
-                className="ml-1 underline font-semibold text-red-700 hover:text-red-900 cursor-pointer disabled:opacity-60"
-              >
-                Extend 5 Mins
-              </button>
+              <span>Hold expired — returning to villa…</span>
             </div>
           ) : slotTaken ? (
             <div className="flex items-center gap-2 bg-red-50 text-red-600 px-3.5 py-1.5 rounded-full text-xs font-bold border border-red-200" role="status">
@@ -1087,7 +1801,7 @@ export default function BookingReview() {
                 <h2 className="text-2xl font-bold mt-2">{bookingData?.villaName || "Luxury Villa"}</h2>
                 <div className="flex items-center gap-1 text-xs text-white/80 mt-1">
                   <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
-                  <span>{bookingData?.location || "Location on request"}</span>
+                  <span>{bookingData?.villaLocation || bookingData?.location || "Location on request"}</span>
                 </div>
               </div>
             </div>
@@ -1359,9 +2073,6 @@ export default function BookingReview() {
                     <span className="font-semibold text-gray-900">₹{formatMoney(baseAccommodation + (serverPricing?.discountAmount || 0))}</span>
                   )}
                 </div>
-                {offerDiscount > 0 && (
-                  <p className="text-green-600 text-xs font-medium -mt-1">Offer price applied — your accommodation total is the green amount, not the struck-through price.</p>
-                )}
                 {(serverPricing?.discountAmount || 0) > 0 && (
                   <div className="flex justify-between text-green-600">
                     <span>Length-of-Stay Discount ({Math.round((serverPricing.discountRate || 0) * 100)}%)</span>
@@ -1434,10 +2145,17 @@ export default function BookingReview() {
                     <span>Securing Reservation...</span>
                   </span>
                 ) : (
-                  <>
-                    <Lock className="w-5 h-5" />
-                    <span>{serverPricing ? `Pay ₹${formatMoney(grandTotal)} via Razorpay` : "Loading price…"}</span>
-                  </>
+                  serverPricing ? (
+                    <>
+                      <Lock className="w-5 h-5" />
+                      <span>{`Pay ₹${formatMoney(grandTotal)} via Razorpay`}</span>
+                    </>
+                  ) : (
+                    <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-label="Loading price">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                  )
                 )}
               </button>
 
@@ -1461,5 +2179,6 @@ export default function BookingReview() {
         </div>
       </div>
     </div>
+    </>
   )
 }

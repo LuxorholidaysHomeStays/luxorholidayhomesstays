@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { ChevronLeft, ChevronRight, Home, Users, Maximize, MapPin, Star, Award, Trophy, Tag, Sparkles } from "lucide-react"
 import { useNavigate } from "react-router-dom"
-import { API_BASE_URL } from "../config/api"
 import { formatCompactPrice, getAccurateVillaPrice, getBestMatchingVillaImages, villaCoverImage, withCoverFirst } from "../utils/villaImageUtils"
 import { fetchVillasCached } from "../utils/apiClient"
 import { fetchAllActiveOffers, lowestOfferAmountForDate } from "../utils/offersApi"
@@ -432,6 +431,16 @@ const VillaSwiper = () => {
     }
   }, [nextSlide, prevSlide])
 
+  const mouseMoveRef = useRef(null)
+  const mouseUpRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (mouseMoveRef.current) document.removeEventListener("mousemove", mouseMoveRef.current)
+      if (mouseUpRef.current) document.removeEventListener("mouseup", mouseUpRef.current)
+    }
+  }, [])
+
   // Additional mouse event handlers for desktop drag support
   const handleMouseDown = useCallback(
     (e) => {
@@ -455,8 +464,18 @@ const VillaSwiper = () => {
         swiperRef.current.style.cursor = "grabbing"
       }
       // Add document-level event listeners for mouse move and up
-      document.addEventListener("mousemove", handleMouseMove)
-      document.addEventListener("mouseup", handleMouseUp)
+      const onMove = (ev) => handleMouseMove(ev)
+      const onUp = (ev) => {
+        document.removeEventListener("mousemove", onMove)
+        document.removeEventListener("mouseup", onUp)
+        mouseMoveRef.current = null
+        mouseUpRef.current = null
+        handleMouseUp(ev)
+      }
+      mouseMoveRef.current = onMove
+      mouseUpRef.current = onUp
+      document.addEventListener("mousemove", onMove)
+      document.addEventListener("mouseup", onUp)
     },
     [isAnimating],
   )
@@ -694,6 +713,12 @@ const VillaSwiper = () => {
           </div>
         )}
 
+        {!loading && !error && villas.length === 0 && (
+          <div className="bg-amber-50 text-amber-800 p-4 rounded-xl mb-4 text-center border border-amber-200 text-sm">
+            No villas available right now.
+          </div>
+        )}
+
         {/* Villa Swiper Carousel Container - Scaled & Responsive */}
         {!loading && villas.length > 0 && (
           <div className="relative h-[440px] sm:h-[480px] md:h-[520px] mb-4 sm:mb-6 overflow-hidden villa-swiper-container w-full select-none"
@@ -859,7 +884,7 @@ const VillaSwiper = () => {
                     {swiperOfferPrice > 0 ? (
                       <>
                         <span className="text-sm sm:text-base font-semibold text-gray-400 line-through">
-                          ₹{formatPrice(villas[currentIndex]?.pricePerNight)}
+                          ₹{Number(villas[currentIndex]?.weekdayRaw || 0).toLocaleString("en-IN")}
                         </span>
                         <span className="text-xl sm:text-2xl font-bold text-green-600">
                           ₹{swiperOfferPrice.toLocaleString("en-IN")}

@@ -185,7 +185,9 @@ const OffersManagement = () => {
     if (!isValidDateInput(formData.offerDateFrom) || !isValidDateInput(formData.offerDateTo)) {
       setFormError('Please enter valid start and end dates.'); return;
     }
-    if (formData.offerDateTo <= formData.offerDateFrom) { setFormError('Offer end date must be after the start date.'); return; }
+    if (formData.offerDateTo < formData.offerDateFrom) { setFormError('Offer end date must be on or after the start date.'); return; }
+    const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    if (formData.offerDateTo < todayIST) { setFormError('Offer end date cannot be in the past.'); return; }
     if ((formData.title || '').length > 100) { setFormError('Offer title must be 100 characters or fewer.'); return; }
     if ((formData.description || '').length > 500) { setFormError('Description must be 500 characters or fewer.'); return; }
     setFormError('');
@@ -441,7 +443,7 @@ const OffersManagement = () => {
       )}
 
       {/* Offers List */}
-      <div className="bg-white rounded-lg shadow-md overflow-hidden">
+      <div className="bg-white rounded-lg shadow-md overflow-hidden mb-6">
         {loading ? (
           <div className="p-8 text-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
@@ -476,29 +478,44 @@ const OffersManagement = () => {
 
                   return (
                     <tr key={offer.id || offer._id} className="hover:bg-gray-50">
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="px-6 py-4 max-w-xs">
                         <div className="text-sm font-medium text-gray-900">{villaName}</div>
-                        <div className="text-sm text-gray-500">{offer.description}</div>
+                        <div className="text-sm text-gray-500 whitespace-normal break-words">{offer.description}</div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm">
-                          <div className="mb-1">
-                            <span className="text-gray-500">Weekday: </span>
-                            <span className="line-through text-red-500">₹{pricing.weekdayPrice.toLocaleString()}</span>
-                            <span className="ml-2 text-green-600 font-semibold">₹{weekdayOfferPrice.toLocaleString()}</span>
-                          </div>
-                          <div>
-                            <span className="text-gray-500">Weekend: </span>
-                            <span className="line-through text-red-500">₹{pricing.weekendPrice.toLocaleString()}</span>
-                            <span className="ml-2 text-green-600 font-semibold">₹{weekendOfferPrice.toLocaleString()}</span>
-                          </div>
+                          {villaName.trim().toLowerCase() === 'opal villa' ? (
+                            <div className="text-xs text-gray-600">
+                              <span className="text-amber-700 font-medium">Mon–Thu ₹40k · Fri/Sun ₹45k · Sat ₹65k</span>
+                              <div className="text-green-600 font-semibold mt-0.5">
+                                Offer: ₹{Number(offer.offerAmount || 0).toLocaleString()} /night
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="mb-1">
+                                <span className="text-gray-500">Weekday: </span>
+                                {pricing.weekdayPrice > 0 && weekdayOfferPrice < pricing.weekdayPrice && (
+                                  <span className="line-through text-red-500 mr-2">₹{pricing.weekdayPrice.toLocaleString()}</span>
+                                )}
+                                <span className="text-green-600 font-semibold">₹{weekdayOfferPrice.toLocaleString()}</span>
+                              </div>
+                              <div>
+                                <span className="text-gray-500">Weekend: </span>
+                                {pricing.weekendPrice > 0 && weekendOfferPrice < pricing.weekendPrice && (
+                                  <span className="line-through text-red-500 mr-2">₹{pricing.weekendPrice.toLocaleString()}</span>
+                                )}
+                                <span className="text-green-600 font-semibold">₹{weekendOfferPrice.toLocaleString()}</span>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm">
                           <div className="flex items-center text-green-600">
                             <FaRupeeSign className="mr-1" />
-                            {offer.offerAmount == null ? '—' : `₹${Number(offer.offerAmount).toLocaleString()} /night final`}
+                            {offer.offerAmount == null ? '—' : `${Number(offer.offerAmount).toLocaleString()} /night final`}
                           </div>
                         </div>
                       </td>
@@ -518,7 +535,7 @@ const OffersManagement = () => {
                           aria-pressed={Boolean(offer.isActive)}
                           aria-label={`${offer.isActive ? 'Deactivate' : 'Activate'} offer for ${villaName}`}
                           onClick={() => handleToggleStatus(offer.id || offer._id, offer.isActive)}
-                          className={`flex items-center gap-1 px-3 py-1 rounded-full text-sm font-medium transition-colors ${
+                          className={`flex items-center gap-1 px-3 py-1 rounded-full text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                             offer.isActive
                               ? 'bg-green-100 text-green-800 hover:bg-green-200'
                               : 'bg-red-100 text-red-800 hover:bg-red-200'
@@ -602,6 +619,9 @@ const OffersManagement = () => {
                     className="w-full p-2 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500"
                   >
                     <option value="">Select Villa</option>
+                    {formData.villaName && !villas.some((v) => v.name === formData.villaName) && (
+                      <option value={formData.villaName}>{formData.villaName}</option>
+                    )}
                     {villas.map((villa) => (
                       <option key={villa.id || villa._id} value={villa.name}>
                         {villa.name} - ₹{villa.weekdayPrice || villa.price || 0}/night

@@ -165,8 +165,6 @@ const validateOpalStay = (isOpal, checkIn, checkOut, pkg) => {
   if (pkg === 'midweek_family' && nights < 3) {
     return 'Midweek Family Stay requires a minimum stay of 3 nights';
   }
-  if (nights >= 28) return 'Stays of 28 nights or longer require a custom quotation';
-  if (nights >= 14) return 'Stays of 14 nights or longer require manual approval before booking';
 
   const start = toLocalDateOnly(checkIn);
   const end = toLocalDateOnly(checkOut);
@@ -1504,11 +1502,19 @@ const ManualBooking = () => {
                   selectsEnd
                   startDate={formData.checkIn}
                   endDate={formData.checkOut}
-                  minDate={formData.checkIn || minSelectableDate}
+                  minDate={formData.checkIn ? new Date(formData.checkIn.getTime() + 86400000) : minSelectableDate}
                   dateFormat="MMMM d, yyyy"
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-yellow-500"
                   required
-                  filterDate={date => !isDateBlocked(date)}
+                  filterDate={date => {
+                    if (!formData.checkIn) return !isDateBlocked(date);
+                    if (date <= formData.checkIn) return false;
+                    // Half-open [checkIn, checkOut): check every night d in [checkIn, date)
+                    for (let d = new Date(formData.checkIn); d < date; d.setDate(d.getDate() + 1)) {
+                      if (isDateBlocked(d)) return false;
+                    }
+                    return true;
+                  }}
                   highlightDates={blockedDates.length > 0 ? [{ dates: blockedDates, className: 'blocked-date' }] : []}
                   dayClassName={date =>
                     isDateBlocked(date) ? "text-red-500 bg-red-100 rounded" : undefined
@@ -1715,7 +1721,7 @@ const ManualBooking = () => {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="min-w-0">
                   <label htmlFor="guests" className="block text-sm font-medium text-gray-700 mb-1">
                     Number of Guests *
@@ -1813,7 +1819,7 @@ const ManualBooking = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="min-w-0">
                   <label htmlFor="addressZipCode" className="block text-sm font-medium text-gray-700 mb-1">
                     Zip/Postal Code
@@ -1951,7 +1957,12 @@ const ManualBooking = () => {
                   type="number"
                   name="totalAmount"
                   value={formData.totalAmount}
-                  onChange={(e) => { amountEditedRef.current = true; handleInputChange(e); }}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    const roundedQuote = Math.round(Number(quoteBreakdown?.total) || 0);
+                    amountEditedRef.current = raw !== '' && Math.round(Number(raw) || 0) !== roundedQuote;
+                    handleInputChange(e);
+                  }}
                   min="0"
                   max="10000000"
                   step="1"
@@ -2136,15 +2147,15 @@ const ManualBooking = () => {
               )}
               <div className="flex justify-between gap-3">
                 <dt className="text-gray-500">Guest</dt>
-                <dd className="font-medium text-gray-900 text-right break-words">{confirmPayload.guestName}</dd>
+                <dd className="min-w-0 font-medium text-gray-900 text-right break-words">{confirmPayload.guestName}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-gray-500">Email</dt>
-                <dd className="font-medium text-gray-900 text-right break-words">{confirmPayload.email}</dd>
+                <dt className="text-gray-500 shrink-0">Email</dt>
+                <dd className="min-w-0 font-medium text-gray-900 text-right break-words">{confirmPayload.email}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-gray-500">Phone</dt>
-                <dd className="font-medium text-gray-900 text-right break-words">{confirmPayload.phone}</dd>
+                <dt className="text-gray-500 shrink-0">Phone</dt>
+                <dd className="min-w-0 font-medium text-gray-900 text-right break-words">{confirmPayload.phone}</dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-gray-500">Dates</dt>

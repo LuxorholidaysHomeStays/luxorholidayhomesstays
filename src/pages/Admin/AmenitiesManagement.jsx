@@ -109,6 +109,7 @@ const AmenitiesManagement = () => {
 
   const getResponseError = (response, data, fallback) => {
     if (isAuthStatus(response.status)) return 'Your session has expired. Please sign in again.';
+    if (response.status === 429) return 'Too many requests. Please try again in a moment.';
     if (response.status >= 500) return fallback;
     return readError(data, fallback);
   };
@@ -155,7 +156,7 @@ const AmenitiesManagement = () => {
       if (seq !== fetchSeqRef.current) return;
       const raw = err && typeof err.message === 'string' ? err.message : '';
       const statusMatch = raw.match(/Request failed \((\d{3})\)/);
-      const status = statusMatch ? Number(statusMatch[1]) : 0;
+      const status = Number(err?.status) || (statusMatch ? Number(statusMatch[1]) : 0);
       if (handleUnauthorizedStatus(status)) {
         setLoadError('Your session has expired. Please sign in again.');
         addToast({ type: 'error', message: 'Your session has expired. Please sign in again.' });
@@ -260,9 +261,16 @@ const AmenitiesManagement = () => {
     // first and returned, leaving the submit button stuck on "Saving...".
     const name = formData.name.trim();
     const location = formData.location.trim();
+    const seenAmenities = new Set();
     const amenityValues = formData.amenities
       .map((field) => field.value.trim())
-      .filter((item) => item !== '');
+      .filter((item) => {
+        if (!item) return false;
+        const key = item.toLowerCase();
+        if (seenAmenities.has(key)) return false;
+        seenAmenities.add(key);
+        return true;
+      });
 
     if (!name) { setFormError('Villa name is required.'); return; }
     if (name.length > NAME_MAX_LENGTH) { setFormError(`Villa name must be ${NAME_MAX_LENGTH} characters or fewer.`); return; }
@@ -434,7 +442,7 @@ const AmenitiesManagement = () => {
             </h2>
             <button
               onClick={closeForm}
-              className="text-gray-400 hover:text-gray-600 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="p-2 -mr-2 text-gray-400 hover:text-gray-600 disabled:opacity-50 disabled:cursor-not-allowed"
               type="button"
               disabled={savingAmenity}
               aria-label="Close amenity form"
@@ -517,7 +525,7 @@ const AmenitiesManagement = () => {
                         type="button"
                         onClick={() => removeAmenityField(field.id)}
                         disabled={savingAmenity}
-                        className="ml-2 text-red-500 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="ml-2 p-2 text-red-500 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
                         aria-label={`Remove amenity ${index + 1}`}
                         title={`Remove amenity ${index + 1}`}
                       >

@@ -1,24 +1,37 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
   Bell,
+  Bookmark,
   CalendarDays,
   ChevronDown,
+  ChevronRight,
   Compass,
   Heart,
+  Flame,
   MapPin,
+  Maximize2,
+  Minimize2,
+  Play,
   Search,
+  Share2,
   SlidersHorizontal,
+  Volume2,
+  VolumeX,
   Star,
+  Tag,
   User,
   X,
 } from "lucide-react";
 import { API_BASE_URL } from "../config/api";
+import { toast } from "../utils/toast";
 import { useAuth } from "../context/AuthContext";
 import { useServerRecovery } from "../context/ServerStatusContext";
-import { fetchVillasCached, friendlyErrorMessage } from "../utils/apiClient";
-import { fetchAllActiveOffers, lowestOfferAmountForDate } from "../utils/offersApi";
+import { fetchVillasCached, friendlyErrorMessage, getCachedVillas, api } from "../utils/apiClient";
+import { fetchAllActiveOffers, getCachedActiveOffers, lowestOfferAmountForDate } from "../utils/offersApi";
 import { villaCoverImage, getAccurateVillaPrice } from "../utils/villaImageUtils";
+import MobileBottomNav from "./MobileBottomNav";
 
 const CATEGORIES = [
   { id: "all", label: "All stays" },
@@ -46,9 +59,11 @@ export default function MobileHomeView() {
   const navigate = useNavigate();
   const { isAuthenticated, authToken } = useAuth();
 
-  const [villas, setVillas] = useState([]);
-  const [offers, setOffers] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const initialVillas = useMemo(() => getCachedVillas(), []);
+  const initialOffers = useMemo(() => getCachedActiveOffers(), []);
+  const [villas, setVillas] = useState(() => initialVillas || []);
+  const [offers, setOffers] = useState(() => initialOffers || []);
+  const [loading, setLoading] = useState(() => !initialVillas || initialVillas.length === 0);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
@@ -60,8 +75,58 @@ export default function MobileHomeView() {
   const [favIds, setFavIds] = useState(() => new Set());
   const [showSavedOnly, setShowSavedOnly] = useState(false);
   const [showNotice, setShowNotice] = useState(false);
+  const [galleryFilter, setGalleryFilter] = useState("all");
+  const [lightboxItem, setLightboxItem] = useState(null);
+  const [activeReel, setActiveReel] = useState(null);
+  const [activeReelIndex, setActiveReelIndex] = useState(0);
+  const [reelFullscreen, setReelFullscreen] = useState(false);
+  const [reelMuted, setReelMuted] = useState(false);
+  const reelScrollerRef = useRef(null);
+  const reelVideoRefs = useRef([]);
   const reqSeqRef = useRef(0);
 
+  // Snap horizontal reel scroller to the selected video on open or fullscreen toggle
+  useEffect(() => {
+    if (!activeReel || !reelScrollerRef.current) return;
+    const scroller = reelScrollerRef.current;
+    const slide = scroller.children?.[activeReelIndex];
+    if (slide) {
+      const targetLeft = slide.offsetLeft - (scroller.clientWidth - slide.offsetWidth) / 2;
+      scroller.scrollTo({ left: Math.max(0, targetLeft), behavior: "auto" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(activeReel), reelFullscreen]);
+
+  // Play only the active reel video and pause all off-screen slides so audio never overlaps
+  useEffect(() => {
+    if (!activeReel) {
+      reelVideoRefs.current.forEach((v) => {
+        if (v) v.pause();
+      });
+      return;
+    }
+    reelVideoRefs.current.forEach((v, idx) => {
+      if (!v) return;
+      if (idx === activeReelIndex) {
+        v.muted = reelMuted;
+        v.play().catch(() => {});
+      } else {
+        v.pause();
+        v.muted = true;
+      }
+    });
+  }, [activeReel, activeReelIndex, reelMuted]);
+
+const sameListSignature = (prev, next, getKey) => {
+  if (prev === next) return true;
+  if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    if (getKey(prev[i]) !== getKey(next[i])) return false;
+  }
+  return true;
+};
+const villaSig = (v) => `${v?.id || v?._id || ""}:${v?.updatedAt || v?.updated_at || ""}:${v?.price ?? ""}:${v?.name || ""}:${v?.isActive ?? v?.is_active ?? ""}`;
+const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_at || ""}:${o?.offerAmount ?? o?.offer_amount ?? o?.discountAmount ?? ""}:${o?.isActive ?? o?.is_active ?? ""}`;
   const loadData = async (force = false) => {
     const seq = ++reqSeqRef.current;
     if (villas.length === 0) setLoading(true);
@@ -74,8 +139,10 @@ export default function MobileHomeView() {
       const list = Array.isArray(villaData)
         ? villaData
         : villaData?.villas || villaData?.data || [];
-      setVillas(Array.isArray(list) ? list : []);
-      setOffers(Array.isArray(offerData?.offers) ? offerData.offers : []);
+      const nextVillas = Array.isArray(list) ? list : [];
+      const nextOffers = Array.isArray(offerData?.offers) ? offerData.offers : [];
+      setVillas((prev) => (sameListSignature(prev, nextVillas, villaSig) ? prev : nextVillas));
+      setOffers((prev) => (sameListSignature(prev, nextOffers, offerSig) ? prev : nextOffers));
       setError("");
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
@@ -100,11 +167,7 @@ export default function MobileHomeView() {
       return;
     }
     let cancelled = false;
-    fetch(`${API_BASE_URL}/api/users/favorites`, {
-      headers: { Authorization: `Bearer ${authToken}` },
-      credentials: "include",
-    })
-      .then((res) => (res.ok ? res.json() : null))
+    api("/api/users/favorites")
       .then((data) => {
         if (cancelled || !data) return;
         const rows = Array.isArray(data.favorites) ? data.favorites : [];
@@ -146,6 +209,7 @@ export default function MobileHomeView() {
       return {
         ...villa,
         _normId: id,
+        _discountPct: hasOffer && basePrice > 0 ? Math.round(((basePrice - rawOffer) / basePrice) * 100) : 0,
         _basePrice: basePrice,
         _offerPrice: hasOffer ? rawOffer : 0,
         _displayPrice: displayPrice,
@@ -191,15 +255,104 @@ export default function MobileHomeView() {
     return list;
   }, [enrichedVillas, searchQuery, selectedLocation, activeCategory, minGuests, sortBy, showSavedOnly, favIds]);
 
+  // Mixed villa photo gallery for 2-row horizontal scrolling (no tall vertical stack)
+  const galleryItems = useMemo(() => {
+    const perVilla = enrichedVillas.map((v) => {
+      const imgs = Array.isArray(v.images) ? v.images.filter(Boolean) : [];
+      const fallback = v._cover ? [v._cover] : [];
+      const list = imgs.length > 0 ? imgs.slice(0, 6) : fallback;
+      return list.map((url, idx) => ({
+        key: `${v._normId}-${idx}`,
+        url,
+        villaId: v._normId,
+        villaName: v.name || "Luxury Villa",
+        location: v.location || "Chennai",
+        villa: v,
+      }));
+    });
+    // Interleave across villas so photos appear mixed as users scroll horizontally
+    const mixed = [];
+    const maxLen = perVilla.reduce((m, arr) => Math.max(m, arr.length), 0);
+    for (let i = 0; i < maxLen; i += 1) {
+      for (const arr of perVilla) {
+        if (arr[i]) mixed.push(arr[i]);
+      }
+    }
+    return mixed;
+  }, [enrichedVillas]);
+
+  const galleryFilterOptions = useMemo(() => {
+    const names = Array.from(new Set(enrichedVillas.map((v) => v.name).filter(Boolean)));
+    return [{ id: "all", label: "All photos" }, ...names.map((n) => ({ id: n, label: n }))];
+  }, [enrichedVillas]);
+
+  const filteredGallery = useMemo(() => {
+    if (galleryFilter === "all") return galleryItems;
+    return galleryItems.filter((item) => item.villaName === galleryFilter);
+  }, [galleryItems, galleryFilter]);
+
   const activeOfferCount = useMemo(
     () => enrichedVillas.filter((v) => v._hasOffer).length,
     [enrichedVillas]
   );
 
+  // 12 horizontal auto-playing video tour cards (District-style reels)
+  const reelItems = useMemo(() => {
+    const TOUR_VIDEOS = [
+      "/videos/tour-1.mp4",
+      "/videos/tour-2.mp4",
+      "/videos/tour-3.mp4",
+      "/videos/tour-4.mp4",
+      "/videos/tour-5.mp4",
+    ];
+    const FALLBACK_LABELS = [
+      "1.4k+ viewed",
+      "2.1k+ viewed",
+      "980+ viewed",
+      "1.8k+ viewed",
+      "3.2k+ viewed",
+      "1.1k+ viewed",
+    ];
+    const source = enrichedVillas.length > 0 ? enrichedVillas : [];
+    const targetCount = 12;
+    const out = [];
+    if (source.length === 0) return out;
+    for (let i = 0; i < targetCount; i += 1) {
+      const v = source[i % source.length];
+      out.push({
+        key: `reel-${v._normId}-${i}`,
+        videoUrl: TOUR_VIDEOS[i % TOUR_VIDEOS.length],
+        viewedLabel: FALLBACK_LABELS[i % FALLBACK_LABELS.length],
+        villa: v,
+      });
+    }
+    return out;
+  }, [enrichedVillas]);
+
+  // Event/celebration categories with horizontal scroll cards
+  const eventCategories = useMemo(() => {
+    if (!enrichedVillas.length) return [];
+    const pick = (needle, fallbackIdx, imgOffset) => {
+      const v =
+        enrichedVillas.find((x) => (x.name || "").toLowerCase().includes(needle)) ||
+        enrichedVillas[fallbackIdx % enrichedVillas.length];
+      const imgs = Array.isArray(v?.images) ? v.images.filter(Boolean) : [];
+      return imgs.length ? imgs[imgOffset % imgs.length] : v?._cover || "";
+    };
+    return [
+      { title: "Wedding Celebrations", image: pick("hermes", 0, 4) },
+      { title: "Receptions", image: pick("amrith", 1, 2) },
+      { title: "Birthday Events", image: pick("east coast", 2, 3) },
+      { title: "Friends Meetup", image: pick("opal", 3, 1) },
+    ].filter((item) => item.image);
+  }, [enrichedVillas]);
+
+  const listPropertyImage = eventCategories[0]?.image || enrichedVillas[0]?._cover || "";
+
   const toggleFavorite = async (e, villa) => {
     e.stopPropagation();
     if (!isAuthenticated || !authToken) {
-      navigate("/sign-in", { state: { from: "/home" } });
+      toast.info("Please log in to save this villa to your favorites.");
       return;
     }
     const id = villa._normId;
@@ -211,23 +364,28 @@ export default function MobileHomeView() {
       return next;
     });
     try {
-      const res = await fetch(`${API_BASE_URL}/api/users/favorites`, {
-        method: isFav ? "DELETE" : "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`,
-        },
-        credentials: "include",
-        body: JSON.stringify({ villaId: id }),
-      });
-      if (!res.ok) throw new Error("Failed");
-    } catch {
+      if (isFav) {
+        await api(`/api/users/favorites/${encodeURIComponent(id)}`, { method: "DELETE" });
+      } else {
+        await api("/api/users/favorites", {
+          method: "POST",
+          body: {
+            villaId: id,
+            villaName: villa.name,
+            villaLocation: villa.location,
+            villaPrice: villa._displayPrice || villa.price,
+            villaImage: villa._cover,
+          },
+        });
+      }
+    } catch (err) {
       setFavIds((prev) => {
         const next = new Set(prev);
         if (isFav) next.add(id);
         else next.delete(id);
         return next;
       });
+      toast.error(friendlyErrorMessage(err, "Could not update favorites."));
     }
   };
 
@@ -264,7 +422,7 @@ export default function MobileHomeView() {
           <span className="mt-0.5 inline-flex items-center gap-1 text-[14px] font-semibold text-[#1A1A1A] max-w-[230px]">
             <MapPin className="w-3.5 h-3.5 text-[#B88A1E] shrink-0" />
             <span className="truncate">
-              {selectedLocation === "All locations" ? "Chennai & Pondicherry" : selectedLocation}
+              {selectedLocation === "All locations" ? "Chennai" : selectedLocation}
             </span>
             <ChevronDown className="w-3.5 h-3.5 text-[#1A1A1A] shrink-0" />
           </span>
@@ -305,16 +463,14 @@ export default function MobileHomeView() {
 
       {/* Editorial Headline */}
       <div className="px-5 pt-1 pb-4">
-        <h1 className="text-[32px] font-bold leading-[1.08] tracking-[-0.03em] text-[#1A1A1A]">
-          Find your next
-          <br />
-          luxury escape
+        <h1 className="whitespace-nowrap text-[clamp(17px,6.7vw,26px)] font-bold leading-[1.12] tracking-[-0.03em] text-[#1A1A1A]">
+          Find your next luxury escape
         </h1>
       </div>
 
-      {/* Pill Search Bar + Golden Filter Button */}
-      <div className="px-5 pb-4 flex items-center gap-2.5">
-        <label className="relative flex-1 flex items-center bg-white border border-[#ECE6DA] rounded-full h-[50px] pl-4 pr-3 shadow-[0_2px_10px_rgba(26,26,26,0.03)]">
+      {/* Full-Width Pill Search Bar */}
+      <div className="px-5 pb-4">
+        <label className="relative w-full flex items-center bg-white border border-[#ECE6DA] rounded-full h-[50px] pl-4 pr-3 shadow-[0_2px_10px_rgba(26,26,26,0.03)]">
           <Search className="w-[18px] h-[18px] text-[#8E8678] shrink-0 mr-2.5" />
           <input
             type="search"
@@ -323,7 +479,7 @@ export default function MobileHomeView() {
             placeholder="Search villas, stays, places"
             className="w-full bg-transparent text-[14px] text-[#1A1A1A] placeholder-[#9B9386] outline-none"
           />
-          {searchQuery && (
+          {searchQuery ? (
             <button
               type="button"
               onClick={() => setSearchQuery("")}
@@ -332,17 +488,16 @@ export default function MobileHomeView() {
             >
               <X className="w-4 h-4" />
             </button>
-          )}
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setShowFilterSheet(true)}
+            aria-label="Filter and sort villas"
+            className="p-1.5 rounded-full bg-[#F5F1E8] text-[#4A4336] hover:bg-[#EDE4CE] transition-colors"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+          </button>
         </label>
-
-        <button
-          type="button"
-          onClick={() => setShowFilterSheet(true)}
-          aria-label="Open filters"
-          className="w-[50px] h-[50px] rounded-full bg-gradient-to-br from-[#D4AF37] to-[#A67C16] text-white shadow-[0_6px_16px_rgba(184,138,30,0.35)] flex items-center justify-center active:scale-95 transition-transform shrink-0"
-        >
-          <SlidersHorizontal className="w-[19px] h-[19px]" />
-        </button>
       </div>
 
       {/* Horizontal Category Pills */}
@@ -369,15 +524,15 @@ export default function MobileHomeView() {
         })}
       </div>
 
-      {/* Section Header */}
+      {/* Section Header (screenshot style) */}
       <div className="px-5 pb-3 flex items-baseline justify-between">
-        <h2 className="text-[19px] font-bold tracking-[-0.02em] text-[#1A1A1A]">
-          {showSavedOnly ? "Saved stays" : "Recommended"}
+        <h2 className="text-[20px] font-bold tracking-[-0.025em] text-[#1A1A1A]">
+          {showSavedOnly ? "Saved stays" : "Curated with care"}
         </h2>
         <button
           type="button"
           onClick={() => navigate("/")}
-          className="text-[13px] font-semibold text-[#A67C16]"
+          className="text-[12.5px] font-semibold text-[#A67C16]"
         >
           See all
         </button>
@@ -438,188 +593,439 @@ export default function MobileHomeView() {
 
       {!loading && !error && filteredVillas.length > 0 && (
         <>
-          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory px-5 pb-2 no-scrollbar">
+          {/* Curated with care cards (screenshot design) */}
+          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory px-5 pb-7 no-scrollbar">
             {filteredVillas.map((villa) => {
               const isFav = favIds.has(villa._normId);
               return (
                 <div
                   key={villa._normId}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => openVilla(villa)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      openVilla(villa);
-                    }
-                  }}
-                  className="relative w-[78vw] max-w-[292px] h-[340px] rounded-[28px] overflow-hidden shrink-0 snap-start bg-[#1A1A1A] shadow-[0_14px_30px_rgba(26,26,26,0.12)] active:scale-[0.985] transition-transform cursor-pointer"
+                  className="relative w-[78vw] max-w-[300px] shrink-0 snap-start pb-3"
                 >
-                  {villa._cover ? (
-                    <img
-                      src={villa._cover}
-                      alt={villa.name || "Luxury Villa"}
-                      loading="lazy"
-                      className="absolute inset-0 w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="absolute inset-0 bg-gradient-to-br from-[#D4AF37]/40 to-[#1A1A1A]" />
-                  )}
-
-                  {/* Top-left Frosted Badge */}
-                  <div className="absolute top-3.5 left-3.5 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md text-[11px] font-semibold text-[#1A1A1A] shadow-sm">
-                    {villa._hasOffer ? "Special offer" : "Verified luxury stay"}
-                  </div>
-
-                  {/* Top-right Heart Button */}
-                  <button
-                    type="button"
-                    aria-label={isFav ? "Remove from favorites" : "Save to favorites"}
-                    onClick={(e) => toggleFavorite(e, villa)}
-                    className="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-white/90 backdrop-blur-md flex items-center justify-center shadow-sm active:scale-90 transition-transform"
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openVilla(villa)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openVilla(villa);
+                      }
+                    }}
+                    className="relative h-[330px] rounded-[28px] overflow-hidden luxor-glass-strong cursor-pointer active:scale-[0.985] transition-transform"
                   >
-                    <Heart
-                      className={`w-[17px] h-[17px] ${
-                        isFav ? "fill-red-500 text-red-500" : "text-[#1A1A1A]"
-                      }`}
-                    />
-                  </button>
+                    {villa._cover ? (
+                      <img
+                        src={villa._cover}
+                        alt={villa.name || "Luxury Villa"}
+                        loading="lazy"
+                        className="absolute inset-0 w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="absolute inset-0 bg-gradient-to-br from-[#D4AF37]/40 to-[#1A1A1A]" />
+                    )}
 
-                  {/* Bottom Gradient Scrim + Card Info */}
-                  <div className="absolute inset-x-0 bottom-0 pt-20 pb-4 px-4 bg-gradient-to-t from-black/85 via-black/45 to-transparent text-white">
-                    <h3 className="text-[19px] font-bold leading-tight tracking-[-0.015em] truncate">
-                      {villa.name || "Luxury Villa"}
-                    </h3>
-                    <p className="mt-1 flex items-center gap-1 text-[12px] text-white/85 truncate">
-                      <MapPin className="w-3.5 h-3.5 text-[#E5C76B] shrink-0" />
-                      <span className="truncate">{villa.location || "Chennai"}</span>
-                    </p>
-
-                    <div className="mt-3 flex items-center justify-between gap-2">
-                      <div className="flex items-baseline gap-1.5 min-w-0">
-                        {villa._hasOffer && villa._basePrice > 0 && (
-                          <span className="text-[11px] text-white/65 line-through">
-                            {formatINR(villa._basePrice)}
-                          </span>
-                        )}
-                        <span className="text-[16px] font-bold text-white">
-                          {formatINR(villa._displayPrice)}
+                    {/* Frosted glass bottom overlay (District style) */}
+                    <div className="absolute inset-x-0 bottom-0 pt-16 pb-7 px-4 bg-gradient-to-t from-black/75 via-black/45 to-transparent text-center text-white">
+                      <h3 className="text-[20px] font-bold tracking-[-0.02em] leading-snug line-clamp-1">
+                        {villa.name}
+                      </h3>
+                      <p className="mt-0.5 text-[12px] text-white/85 flex items-center justify-center gap-1.5">
+                        <span className="truncate max-w-[160px]">
+                          {villa.location || "Chennai"}
                         </span>
-                        {villa._displayPrice > 0 && (
-                          <span className="text-[11px] text-white/80">/night</span>
+                        <span>•</span>
+                        {villa._hasOffer && villa._basePrice > 0 ? (
+                          <span className="inline-flex items-baseline gap-1">
+                            <span className="line-through text-white/60 text-[11px]">
+                              {formatINR(villa._basePrice)}
+                            </span>
+                            <span className="text-green-300 font-semibold">
+                              {formatINR(villa._displayPrice)}
+                            </span>
+                          </span>
+                        ) : (
+                          <span>{formatINR(villa._displayPrice)}</span>
                         )}
-                      </div>
-
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/25 backdrop-blur-md text-[11px] font-semibold text-white shrink-0">
-                        <Star className="w-3 h-3 fill-[#F3D267] text-[#F3D267]" />
-                        {villa._rating.toFixed(1)}
-                      </span>
+                      </p>
+                      {villa._hasOffer ? (
+                        <p className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#D4AF37]/25 border border-[#F5DE93]/50 backdrop-blur-md text-[11px] font-semibold text-[#FCF3CF]">
+                          <Tag className="w-3 h-3" />
+                          {villa._discountPct > 0
+                            ? `Flat ${villa._discountPct}% OFF`
+                            : "Special Offer"}
+                        </p>
+                      ) : (
+                        <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-[#F5DE93]">
+                          <Star className="w-3 h-3 fill-[#F5DE93] text-[#F5DE93]" />
+                          {villa._rating.toFixed(1)} • Verified stay
+                        </p>
+                      )}
                     </div>
                   </div>
+
+                  {/* Overlapping frosted pill CTA button */}
+                  <button
+                    type="button"
+                    onClick={() => openVilla(villa)}
+                    className="absolute bottom-0 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-4 py-2 rounded-full luxor-glass-strong text-[12px] font-bold text-[#1A1A1A] shadow-[0_8px_20px_rgba(26,26,26,0.12)] whitespace-nowrap active:scale-95 transition-transform"
+                  >
+                    <span>View villa</span>
+                    <ChevronRight className="w-3.5 h-3.5 text-[#B88A1E]" />
+                  </button>
                 </div>
               );
             })}
           </div>
 
-          {/* Secondary Compact List */}
-          {filteredVillas.length > 1 && (
-            <div className="px-5 pt-6">
-              <div className="flex items-baseline justify-between mb-3">
-                <h2 className="text-[17px] font-bold tracking-[-0.02em] text-[#1A1A1A]">
-                  Popular nearby
-                </h2>
-                <span className="text-[12px] text-[#7A746A]">
-                  {filteredVillas.length} stays
-                </span>
+        </>
+      )}
+
+      {/* Celebrations & Gatherings — horizontal category cards */}
+      {!loading && !error && eventCategories.length > 0 && (
+        <section className="pt-7 pb-3 relative z-10">
+          <div className="px-5 mb-4">
+            <h2 className="text-[22px] font-bold leading-[1.15] tracking-[-0.025em] text-[#1A1A1A]">
+              Celebrations &amp; Gatherings
+            </h2>
+          </div>
+          <div className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory px-5 pb-3 no-scrollbar">
+            {eventCategories.map((item) => (
+              <button
+                key={item.title}
+                type="button"
+                onClick={() => navigate("/contact")}
+                aria-label={`Enquire about ${item.title}`}
+                className="w-[72vw] max-w-[275px] shrink-0 snap-start text-left rounded-[28px] bg-white border border-[#F0ECE4] p-2.5 shadow-[0_10px_28px_rgba(26,26,26,0.08)] active:scale-[0.98] transition-transform"
+              >
+                <div className="relative h-[190px] rounded-[22px] overflow-hidden bg-[#ECE6DA]">
+                  <img
+                    src={item.image}
+                    alt={item.title}
+                    loading="lazy"
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      if (e.currentTarget.dataset.fbk) return;
+                      e.currentTarget.dataset.fbk = "1";
+                      e.currentTarget.src = "/placeholder.svg";
+                    }}
+                  />
+                </div>
+                <p className="px-2.5 pt-3.5 pb-2 text-[17px] font-bold tracking-[-0.02em] text-[#1A1A1A]">
+                  {item.title}
+                </p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* District-style Auto-Playing Villa Video Tours Rail (replaces Rent Your Property card) */}
+      {!loading && !error && reelItems.length > 0 && (
+        <section className="pt-7 pb-4 relative z-10">
+          <div className="px-5 pb-3 flex items-center justify-between">
+            <div>
+              <h2 className="text-[20px] font-bold tracking-[-0.025em] text-[#1A1A1A] inline-flex items-center gap-1">
+                <span>Villa tours</span>
+                <ChevronRight className="w-5 h-5 text-[#B88A1E]" />
+              </h2>
+              <p className="text-[12.5px] text-[#7A746A] mt-0.5">
+                Quick walkthroughs, private pools &amp; interiors
+              </p>
+            </div>
+          </div>
+
+          <div className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory px-5 pb-2 no-scrollbar">
+            {reelItems.map((item, reelIdx) => {
+              const v = item.villa;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    setReelMuted(false);
+                    setReelFullscreen(false);
+                    setActiveReelIndex(reelIdx);
+                    setActiveReel(item);
+                  }}
+                  className="relative w-[58vw] max-w-[230px] h-[310px] rounded-[24px] overflow-hidden shrink-0 snap-start bg-[#1A1A1A] border border-white/40 shadow-[0_12px_28px_rgba(26,26,26,0.16)] text-left active:scale-[0.98] transition-transform"
+                >
+                  <video
+                    src={item.videoUrl}
+                    poster={v._cover || "/eastcoastvilla/EC1.jpg"}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    preload="metadata"
+                    className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                  />
+                  {/* Subtle top-right District-style trending badge */}
+                  <span className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/45 backdrop-blur-md border border-white/25 flex items-center justify-center">
+                    <Flame className="w-4 h-4 text-[#F5DE93]" />
+                  </span>
+                  {/* Bottom scrim + details */}
+                  <div className="absolute inset-x-0 bottom-0 pt-16 pb-3.5 px-3.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent text-white">
+                    <p className="text-[15px] font-bold leading-tight truncate">
+                      {v.name || "Luxury Villa"}
+                    </p>
+                    <p className="text-[11px] text-white/80 truncate mt-0.5">
+                      {v.location || "Chennai"} · {formatINR(v._displayPrice)}
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#F5DE93] mt-1">
+                      {item.viewedLabel}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Gallery Lightbox Modal */}
+      {lightboxItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-4"
+          onClick={() => setLightboxItem(null)}
+        >
+          <button
+            type="button"
+            aria-label="Close photo"
+            onClick={() => setLightboxItem(null)}
+            className="absolute top-5 right-5 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxItem.url}
+            alt={lightboxItem.villaName}
+            className="max-h-[72vh] w-full object-contain rounded-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <div className="mt-4 flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
+            <div className="text-white text-center">
+              <p className="text-sm font-bold">{lightboxItem.villaName}</p>
+              <p className="text-xs text-white/70">{lightboxItem.location}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const v = lightboxItem.villa;
+                setLightboxItem(null);
+                openVilla(v);
+              }}
+              className="px-4 py-2 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white text-xs font-bold"
+            >
+              View Villa
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Location Bottom Drawer (portaled to body so it always anchors cleanly at the bottom) */}
+      {showLocationSheet &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="md:hidden fixed inset-0 z-[120] bg-black/45 backdrop-blur-[2px] flex items-end justify-center"
+            onClick={() => setShowLocationSheet(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Select location"
+          >
+            <div
+              className="w-full max-w-md bg-[#FAF8F5] rounded-t-[28px] p-5 pt-2.5 pb-8 shadow-[0_-16px_48px_rgba(0,0,0,0.2)] border-t border-white/80 animate-sheet-up"
+              style={{ fontFamily: "'Outfit', sans-serif" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-10 h-1 rounded-full bg-[#D8D0C0] mx-auto mb-3.5" />
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-[17px] font-bold text-[#1A1A1A]">Select location</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowLocationSheet(false)}
+                  aria-label="Close location sheet"
+                  className="w-8 h-8 rounded-full bg-white border border-[#EDE6D8] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4 text-[#1A1A1A]" />
+                </button>
               </div>
-              <div className="space-y-3">
-                {filteredVillas.slice(0, 6).map((villa) => (
+              <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-0.5">
+                {locations.map((loc) => (
                   <button
-                    key={`list-${villa._normId}`}
+                    key={loc}
                     type="button"
-                    onClick={() => openVilla(villa)}
-                    className="w-full flex items-center gap-3.5 p-2.5 rounded-[22px] bg-white border border-[#ECE6DA] shadow-[0_2px_10px_rgba(26,26,26,0.03)] text-left active:scale-[0.99] transition-transform"
+                    onClick={() => {
+                      setSelectedLocation(loc);
+                      setShowLocationSheet(false);
+                    }}
+                    className={`w-full text-left px-4 py-3.5 rounded-2xl text-[14px] font-semibold flex items-center justify-between transition-all ${
+                      selectedLocation === loc
+                        ? "bg-[#1A1A1A] text-white shadow-sm"
+                        : "bg-white border border-[#EDE6D8] text-[#1A1A1A]"
+                    }`}
                   >
-                    <img
-                      src={villa._cover}
-                      alt={villa.name || "Luxury Villa"}
-                      loading="lazy"
-                      className="w-[74px] h-[74px] rounded-[16px] object-cover shrink-0 bg-[#ECE6DA]"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[14px] font-bold text-[#1A1A1A] truncate">
-                        {villa.name}
-                      </p>
-                      <p className="text-[11px] text-[#7A746A] truncate mt-0.5">
-                        {villa.location || "Chennai"}
-                      </p>
-                      <div className="mt-1.5 flex items-center justify-between gap-2">
-                        <span className="text-[13px] font-bold text-[#9F7514]">
-                          {formatINR(villa._displayPrice)}
-                          {villa._displayPrice > 0 && (
-                            <span className="text-[11px] font-normal text-[#7A746A]"> /night</span>
-                          )}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1A1A1A]">
-                          <Star className="w-3 h-3 fill-[#D4AF37] text-[#D4AF37]" />
-                          {villa._rating.toFixed(1)}
-                        </span>
-                      </div>
-                    </div>
+                    <span className="truncate">{loc}</span>
+                    {selectedLocation === loc && (
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#D4AF37] shrink-0" />
+                    )}
                   </button>
                 ))}
               </div>
             </div>
-          )}
-        </>
-      )}
+          </div>,
+          document.body
+        )}
 
-      {/* Location Sheet */}
-      {showLocationSheet && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 flex items-end"
-          onClick={() => setShowLocationSheet(false)}
-        >
+      {/* Video-Only Villa Tour Viewer: Horizontal swipe (Instagram Reels style) in both equal-gap popup & fullscreen */}
+      {activeReel &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className="w-full bg-white rounded-t-[28px] p-5 pb-8"
-            onClick={(e) => e.stopPropagation()}
+            className={`md:hidden fixed inset-0 z-[130] flex items-center justify-center transition-colors duration-200 ${
+              reelFullscreen ? "bg-black" : "bg-black/75 backdrop-blur-sm"
+            }`}
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeReel.villa?.name || "Villa video tour"}
+            onClick={(e) => {
+              if (!reelFullscreen && e.target === e.currentTarget) {
+                setActiveReel(null);
+                setReelFullscreen(false);
+              }
+            }}
           >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-[17px] font-bold text-[#1A1A1A]">Select location</h3>
-              <button
-                type="button"
-                onClick={() => setShowLocationSheet(false)}
-                aria-label="Close location sheet"
-                className="p-1.5 rounded-full bg-[#FAF8F5]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            {/* Horizontal snap carousel */}
+            <div
+              ref={reelScrollerRef}
+              onScroll={(e) => {
+                const scroller = e.currentTarget;
+                const center = scroller.scrollLeft + scroller.clientWidth / 2;
+                let closestIdx = activeReelIndex;
+                let minDist = Infinity;
+                for (let i = 0; i < scroller.children.length; i++) {
+                  const child = scroller.children[i];
+                  const childCenter = child.offsetLeft + child.offsetWidth / 2;
+                  const dist = Math.abs(childCenter - center);
+                  if (dist < minDist) {
+                    minDist = dist;
+                    closestIdx = i;
+                  }
+                }
+                if (closestIdx !== activeReelIndex && reelItems[closestIdx]) {
+                  setActiveReelIndex(closestIdx);
+                  setActiveReel(reelItems[closestIdx]);
+                }
+              }}
+              onClick={(e) => {
+                if (!reelFullscreen && e.target === e.currentTarget) {
+                  setActiveReel(null);
+                  setReelFullscreen(false);
+                }
+              }}
+              className={`w-full h-full flex items-center overflow-x-auto snap-x snap-mandatory no-scrollbar ${
+                reelFullscreen ? "gap-0 px-0" : "gap-3 px-5"
+              }`}
+            >
+              {reelItems.map((item, idx) => {
+                const isActive = idx === activeReelIndex;
+                return (
+                  <div
+                    key={item.id || `modal-reel-${idx}`}
+                    onClick={() => {
+                      if (!isActive && reelScrollerRef.current) {
+                        const slide = reelScrollerRef.current.children?.[idx];
+                        if (slide) {
+                          const targetLeft =
+                            slide.offsetLeft -
+                            (reelScrollerRef.current.clientWidth - slide.offsetWidth) / 2;
+                          reelScrollerRef.current.scrollTo({
+                            left: Math.max(0, targetLeft),
+                            behavior: "smooth",
+                          });
+                        }
+                      }
+                    }}
+                    className={`relative shrink-0 snap-center snap-always bg-black overflow-hidden transition-all duration-300 ease-out ${
+                      reelFullscreen
+                        ? "w-screen h-[100dvh] rounded-none"
+                        : `w-[calc(100vw-40px)] max-w-[400px] h-[calc(100dvh-40px)] rounded-[24px] shadow-[0_24px_64px_rgba(0,0,0,0.5)] border border-white/25 ${
+                            isActive ? "scale-100 opacity-100" : "scale-[0.92] opacity-70"
+                          }`
+                    }`}
+                  >
+                    <video
+                      ref={(el) => {
+                        reelVideoRefs.current[idx] = el;
+                      }}
+                      src={item.videoUrl}
+                      loop
+                      playsInline
+                      preload={Math.abs(idx - activeReelIndex) <= 1 ? "auto" : "none"}
+                      muted={!isActive || reelMuted}
+                      poster={item.villa?._cover || undefined}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                );
+              })}
             </div>
-            <div className="space-y-2 max-h-[50vh] overflow-y-auto">
-              {locations.map((loc) => (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => {
-                    setSelectedLocation(loc);
-                    setShowLocationSheet(false);
-                  }}
-                  className={`w-full text-left px-4 py-3 rounded-2xl text-sm font-medium flex items-center justify-between ${
-                    selectedLocation === loc
-                      ? "bg-[#1A1A1A] text-white"
-                      : "bg-[#FAF8F5] text-[#1A1A1A]"
-                  }`}
-                >
-                  <span>{loc}</span>
-                  {selectedLocation === loc && (
-                    <span className="w-2 h-2 rounded-full bg-[#D4AF37]" />
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+
+            {/* Top-left Close button */}
+            <button
+              type="button"
+              aria-label="Close video tour"
+              onClick={() => {
+                setActiveReel(null);
+                setReelFullscreen(false);
+              }}
+              className={`fixed z-[131] w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all ${
+                reelFullscreen ? "top-4 left-4" : "top-8 left-8"
+              }`}
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {/* Top-right Fullscreen toggle button */}
+            <button
+              type="button"
+              aria-label={reelFullscreen ? "Exit full screen" : "Enter full screen"}
+              onClick={() => setReelFullscreen((f) => !f)}
+              className={`fixed z-[131] w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all ${
+                reelFullscreen ? "top-4 right-4" : "top-8 right-8"
+              }`}
+            >
+              {reelFullscreen ? (
+                <Minimize2 className="w-5 h-5" />
+              ) : (
+                <Maximize2 className="w-5 h-5" />
+              )}
+            </button>
+
+            {/* Bottom-right Mute/Unmute toggle button */}
+            <button
+              type="button"
+              aria-label={reelMuted ? "Unmute video" : "Mute video"}
+              onClick={() => {
+                setReelMuted((prev) => {
+                  const next = !prev;
+                  const activeEl = reelVideoRefs.current[activeReelIndex];
+                  if (activeEl) {
+                    activeEl.muted = next;
+                  }
+                  return next;
+                });
+              }}
+              className={`fixed z-[131] w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all ${
+                reelFullscreen ? "bottom-6 right-5" : "bottom-8 right-8"
+              }`}
+            >
+              {reelMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            </button>
+          </div>,
+          document.body
+        )}
 
       {/* Filter Bottom Sheet */}
       {showFilterSheet && (
@@ -723,56 +1129,8 @@ export default function MobileHomeView() {
         </div>
       )}
 
-      {/* Floating Rounded-Full Bottom Navigation Bar */}
-      <nav
-        aria-label="Mobile navigation"
-        className="fixed bottom-4 left-4 right-4 z-40 rounded-full bg-[#1A1A1A] px-2 py-2 shadow-[0_14px_34px_rgba(0,0,0,0.28)] flex items-center justify-between"
-      >
-        <button
-          type="button"
-          onClick={() => setShowSavedOnly(false)}
-          className={`flex items-center gap-1.5 rounded-full px-4 py-2.5 text-[13px] font-semibold transition-all ${
-            !showSavedOnly
-              ? "bg-white text-[#1A1A1A]"
-              : "text-white/75 px-3.5"
-          }`}
-        >
-          <Compass className={`w-[18px] h-[18px] ${!showSavedOnly ? "text-[#B88A1E]" : ""}`} />
-          {!showSavedOnly && <span>Explore</span>}
-        </button>
-
-        <button
-          type="button"
-          aria-label="Saved villas"
-          onClick={() => setShowSavedOnly(true)}
-          className={`flex items-center gap-1.5 rounded-full py-2.5 text-[13px] font-semibold transition-all ${
-            showSavedOnly
-              ? "bg-white text-[#1A1A1A] px-4"
-              : "text-white/75 px-4"
-          }`}
-        >
-          <Heart className={`w-[18px] h-[18px] ${showSavedOnly ? "fill-[#B88A1E] text-[#B88A1E]" : ""}`} />
-          {showSavedOnly && <span>Saved</span>}
-        </button>
-
-        <button
-          type="button"
-          aria-label="My bookings"
-          onClick={() => navigate("/my-bookings")}
-          className="px-4 py-2.5 rounded-full text-white/75 hover:text-white transition-colors"
-        >
-          <CalendarDays className="w-[18px] h-[18px]" />
-        </button>
-
-        <button
-          type="button"
-          aria-label={isAuthenticated ? "Account" : "Sign in"}
-          onClick={() => navigate(isAuthenticated ? "/my-bookings" : "/sign-in")}
-          className="px-4 py-2.5 rounded-full text-white/75 hover:text-white transition-colors"
-        >
-          <User className="w-[18px] h-[18px]" />
-        </button>
-      </nav>
+      {/* Shared Floating Bottom Navigation Bar */}
+      <MobileBottomNav activeTab="home" />
     </div>
   );
 }

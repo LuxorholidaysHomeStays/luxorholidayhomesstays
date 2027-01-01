@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import AOS from 'aos';
 import 'aos/dist/aos.css';
 import { Maximize2, X, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
-import { API_BASE_URL } from '../../config/api';
+import { fetchVillasCached } from '../../utils/apiClient';
 import { withCoverFirst, storageThumbUrl } from '../../utils/villaImageUtils';
 import { useServerRecovery } from '../../context/ServerStatusContext';
 
@@ -93,8 +93,7 @@ const Gallery = () => {
   const dbLoadedRef = useRef(false);
 
   const loadDbCollections = useCallback(() => {
-    fetch(`${API_BASE_URL}/api/villas`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('fetch failed'))))
+    fetchVillasCached()
       .then((j) => {
         const list = j.villas || j.data || [];
         if (!Array.isArray(list) || list.length === 0) return;

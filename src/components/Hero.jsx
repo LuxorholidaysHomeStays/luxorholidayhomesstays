@@ -116,7 +116,7 @@ const BookingFormSection = ({
                 </label>
                 <DatePicker
                   id="checkIn"
-                  selected={searchParams.checkIn ? new Date(searchParams.checkIn) : null}
+                  selected={searchParams.checkIn ? new Date(`${searchParams.checkIn}T00:00:00`) : null}
                   onChange={(date) => handleDateChange(date, "checkIn")}
                   onCalendarOpen={() => setDatePickerOpen(true)}
                   onCalendarClose={() => setDatePickerOpen(false)}
@@ -137,7 +137,7 @@ const BookingFormSection = ({
                 </label>
                 <DatePicker
                   id="checkOut"
-                  selected={searchParams.checkOut ? new Date(searchParams.checkOut) : null}
+                  selected={searchParams.checkOut ? new Date(`${searchParams.checkOut}T00:00:00`) : null}
                   onChange={(date) => handleDateChange(date, "checkOut")}
                   onCalendarOpen={() => setDatePickerOpen(true)}
                   onCalendarClose={() => setDatePickerOpen(false)}
@@ -147,7 +147,7 @@ const BookingFormSection = ({
                   dateFormat="yyyy-MM-dd"
                   minDate={
                     searchParams.checkIn
-                      ? new Date(new Date(searchParams.checkIn).getTime() + 86400000)
+                      ? new Date(new Date(`${searchParams.checkIn}T00:00:00`).getTime() + 86400000)
                       : new Date(new Date().getTime() + 86400000)
                   }
                   popperClassName="z-[1000]"
@@ -167,12 +167,12 @@ const BookingFormSection = ({
                     {totalNights} night{totalNights > 1 ? "s" : ""} selected
                   </div>
                   <div className="text-sm text-[#D4AF37]/90 mt-1 font-medium">
-                    {new Date(searchParams.checkIn).toLocaleDateString("en-US", {
+                    {new Date(`${searchParams.checkIn}T00:00:00`).toLocaleDateString("en-US", {
                       month: "short",
                       day: "numeric",
                     })}{" "}
                     <span className="text-white/70">to</span>{" "}
-                    {new Date(searchParams.checkOut).toLocaleDateString("en-US", {
+                    {new Date(`${searchParams.checkOut}T00:00:00`).toLocaleDateString("en-US", {
                       month: "short",
                       day: "numeric",
                     })}
@@ -299,7 +299,7 @@ const BookingFormSection = ({
                 <FaMapMarkerAlt className="inline mr-2 text-[#D4AF37]" /> Location
               </label>
               <Popover className="relative">
-                {({ open }) => (
+                {({ open, close }) => (
                   <>
                     <Popover.Button 
                       id="hero-location-button"
@@ -315,7 +315,10 @@ const BookingFormSection = ({
                           <button
                             key={location}
                             type="button"
-                            onClick={() => handleLocationSelect(location)}
+                            onClick={() => {
+                              handleLocationSelect(location);
+                              close();
+                            }}
                             className={`w-full px-3 py-2 rounded-lg text-left transition-colors ${searchParams.destination === location
                               ? 'bg-gradient-to-r from-[#D4AF37]/30 to-[#D4AF37]/10 text-[#D4AF37] font-bold'
                               : 'text-[#D4AF37]/90 hover:bg-[#D4AF37]/20 active:bg-[#D4AF37]/30'
@@ -1041,6 +1044,7 @@ const Hero = () => {
             loop
             muted
             playsInline
+            preload="metadata"
             className="w-full h-full object-cover"
             onLoadedData={handleVideoLoaded}
             onCanPlay={handleVideoLoaded}

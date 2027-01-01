@@ -11,6 +11,7 @@ import PersonalIntro from '../components/About/PersonalIntro';
 import Mission from '../components/About/Mission';
 
 import Gallery from '../components/About/Gallery';
+import MobileAboutView from '../components/MobileAboutView';
 
 const About = () => {
     useEffect(() => {
@@ -35,6 +36,8 @@ const About = () => {
                 description="Learn about Luxor Holiday Home Stays, our journey, mission, and the luxury villa experiences we craft for every guest."
                 keywords="luxury villas Chennai, luxury villas Pondicherry, Luxor Holiday Home Stays history, about us, villa experiences"
             />
+            <MobileAboutView />
+            <div className="hidden md:block">
             <AboutWrapper>
             {/* Hero Section with Video Background */}
             <HeroSection />
@@ -48,6 +51,7 @@ const About = () => {
     
                 <Gallery />
             </AboutWrapper>
+            </div>
         </>
     );
 };

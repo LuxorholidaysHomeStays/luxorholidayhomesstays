@@ -8,6 +8,20 @@ import { API_BASE_URL } from '../config/api'
  * @param {string} date - The date to check for offers (YYYY-MM-DD)
  * @returns {Promise<Object>} - Promise resolving to offer data
  */
+const toOfferYMD = (val) => {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  if (!s.includes('T')) return s.slice(0, 10);
+  const dt = new Date(s);
+  if (Number.isNaN(dt.getTime())) return s.slice(0, 10);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(dt);
+};
+
 export const fetchVillaOfferForDate = async (villaName, date) => {
   try {
 
@@ -15,6 +29,7 @@ export const fetchVillaOfferForDate = async (villaName, date) => {
     const encodedVillaName = encodeURIComponent(villaName);
     const response = await fetch(`${API_BASE_URL}/api/offers/villa/${encodedVillaName}/date?date=${date}`, {
       method: 'GET',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
       },
@@ -55,6 +70,7 @@ export const fetchVillaOffers = async (villaName) => {
     const encodedVillaName = encodeURIComponent(villaName);
     const response = await fetch(`${API_BASE_URL}/api/offers/villa/${encodedVillaName}`, {
       method: 'GET',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
     });
     if (!response.ok) return { success: false, offers: [] };
@@ -80,8 +96,8 @@ export const lowestOfferAmountForDate = (offers, villaName, dateStr) => {
     if (o.isActive === false) continue;
     const amount = Number(o.offerAmount) || 0;
     if (amount <= 0) continue;
-    const from = String(o.offerDateFrom || '').slice(0, 10);
-    const to = String(o.offerDateTo || '').slice(0, 10);
+    const from = toOfferYMD(o.offerDateFrom);
+    const to = toOfferYMD(o.offerDateTo);
     if (from && to && dateStr >= from && dateStr <= to) {
       if (best === 0 || amount < best) best = amount;
     }
@@ -103,6 +119,7 @@ export const fetchVillaOffersForDateRange = async (villaName, startDate, endDate
     const encodedVillaName = encodeURIComponent(villaName);
     const response = await fetch(`${API_BASE_URL}/api/offers/villa/${encodedVillaName}/date-range?startDate=${startDate}&endDate=${endDate}`, {
       method: 'GET',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
       },
@@ -141,13 +158,24 @@ export const fetchVillaOffersForDateRange = async (villaName, startDate, endDate
  * @returns {Promise<Object>} - Promise resolving to all active offers
  */
 let activeOffersCache = null; // { at: number, promise: Promise }
-const ACTIVE_OFFERS_TTL_MS = 20000;
+let lastActiveOffers = null; // In-memory SWR snapshot (clears on hard reload)
+let lastActiveOffersAt = 0;
+const ACTIVE_OFFERS_TTL_MS = 30000;
+
+export const getCachedActiveOffers = () =>
+  Array.isArray(lastActiveOffers) ? lastActiveOffers : null;
+
 export const invalidateActiveOffersCache = () => {
   activeOffersCache = null;
+  lastActiveOffers = null;
+  lastActiveOffersAt = 0;
 };
 
 export const fetchAllActiveOffers = async (options = {}) => {
   const force = Boolean(options && options.force);
+  if (!force && lastActiveOffers && Date.now() - lastActiveOffersAt < ACTIVE_OFFERS_TTL_MS) {
+    return { success: true, count: lastActiveOffers.length, offers: lastActiveOffers };
+  }
   if (!force && activeOffersCache && Date.now() - activeOffersCache.at < ACTIVE_OFFERS_TTL_MS) {
     return activeOffersCache.promise;
   }
@@ -155,6 +183,7 @@ export const fetchAllActiveOffers = async (options = {}) => {
     try {
       const response = await fetch(`${API_BASE_URL}/api/offers/active`, {
         method: 'GET',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
         },
@@ -166,6 +195,8 @@ export const fetchAllActiveOffers = async (options = {}) => {
 
       const data = await response.json();
       const offers = data.offers || [];
+      lastActiveOffers = offers;
+      lastActiveOffersAt = Date.now();
 
       return {
         success: true,
@@ -173,7 +204,7 @@ export const fetchAllActiveOffers = async (options = {}) => {
         offers: offers,
       };
     } catch (error) {
-      console.error('[OFFERS API] Error fetching all active offers:', error);
+      if (activeOffersCache && activeOffersCache.promise === promise) activeOffersCache = null;
       return {
         success: false,
         count: 0,

@@ -22,11 +22,13 @@ window.addEventListener('vite:preloadError', (event) => {
   }
 });
 
-// Render the React application
+// Render the React application.
+// StrictMode is intentionally omitted: in dev it double-invokes every mount
+// effect, which doubled every API/DB request on page load (Profile previously
+// fired duplicate profile/favorites/bookings/reviews/villas calls) and made
+// the dev server noticeably slower than production.
 ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
-  </React.StrictMode>,
+  <BrowserRouter>
+    <App />
+  </BrowserRouter>,
 )

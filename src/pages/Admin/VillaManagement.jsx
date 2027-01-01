@@ -98,7 +98,7 @@ const VillaManagement = () => {
 
   photosRef.current = photos;
 
-  const isAuthStatus = (status) => status === 401 || status === 403;
+  const isAuthStatus = (status) => status === 401;
 
   const handleUnauthorizedStatus = (status) => {
     if (!isAuthStatus(status)) return false;
@@ -138,7 +138,7 @@ const VillaManagement = () => {
   useEffect(() => {
     if (showForm) formSnapshotRef.current = JSON.stringify({ ...formData, mainImage: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showForm]);
+  }, [showForm, editingVilla?.id]);
 
   const closeFormGuarded = () => {
     if (saving || photoBusy) return;
@@ -395,13 +395,18 @@ const VillaManagement = () => {
   }
 
   const handleEdit = (villa) => {
+    if (showForm) {
+      const comparable = JSON.stringify({ ...formData, mainImage: null });
+      const dirty = formSnapshotRef.current !== null && comparable !== formSnapshotRef.current;
+      if (dirty && !window.confirm("Discard unsaved changes?")) return;
+    }
     setEditingVilla(villa);
     setFormData({
       name: villa.name || '',
       description: villa.description || '',
       location: villa.location || '',
-      price: villa.weekdayPrice || villa.price || '',
-      weekendPrice: villa.weekendPrice || '',
+      price: villa.weekdayPrice ?? villa.price ?? '',
+      weekendPrice: villa.weekendPrice ?? '',
       maxGuests: villa.guests ?? villa.maxGuests ?? 1,
       bedrooms: villa.bedrooms ?? 1,
       bathrooms: villa.bathrooms ?? 1,
@@ -1336,7 +1341,9 @@ const VillaManagement = () => {
                   )}
                   {hasSeparatePublicPrice && (
                     <p className="text-[11px] text-amber-700 mt-1 max-w-[220px]">
-                      Public checkout tier: {formatINR(accuratePrice.weekday)} weekday · {formatINR(accuratePrice.weekend)} weekend
+                      {(villa.name || "").trim().toLowerCase() === "opal villa"
+                        ? "Public checkout tier: Mon–Thu ₹40,000 · Fri/Sun ₹45,000 · Sat ₹65,000"
+                        : `Public checkout tier: ${formatINR(accuratePrice.weekday)} weekday · ${formatINR(accuratePrice.weekend)} weekend`}
                     </p>
                   )}
                 </div>

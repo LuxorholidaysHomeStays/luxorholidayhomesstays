@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { toast } from "../utils/toast";
 import Hero from "../components/Hero";
@@ -6,8 +6,26 @@ import FeaturedDestination from "../components/FeaturedDestination";
 import VillaSwiper from "../components/VillaSwiper";
 import MobileHomeView from "../components/MobileHomeView";
 
+const useIsDesktop = () => {
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = (e) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  return isDesktop;
+};
+
 const Home = () => {
   const location = useLocation();
+  const isDesktop = useIsDesktop();
 
   // Handle success messages from other pages
   useEffect(() => {
@@ -46,15 +64,14 @@ const Home = () => {
     }
   }, [location.state]);
 
-  return (
-    <>
-      <MobileHomeView />
-      <div className="hidden md:block">
-        <Hero />
-        <FeaturedDestination />
-        <VillaSwiper />
-      </div>
-    </>
+  return isDesktop ? (
+    <div>
+      <Hero />
+      <FeaturedDestination />
+      <VillaSwiper />
+    </div>
+  ) : (
+    <MobileHomeView />
   );
 };
 

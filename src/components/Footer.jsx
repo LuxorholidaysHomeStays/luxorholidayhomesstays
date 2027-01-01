@@ -468,7 +468,7 @@ const Footer = () => {
           >
             <div className="relative w-full">
               <input
-                type="text"
+                type="email"
                 inputMode="email"
                 name="newsletter-email"
                 autoComplete="email"
@@ -499,7 +499,7 @@ const Footer = () => {
               )}
             </button>
             {subscribeMessage && (
-              <p className={`mt-2 w-full text-xs sm:absolute sm:-bottom-6 sm:left-0 ${subscribeMessage.type === 'error' ? 'text-red-400' : 'text-green-400'}`} role="status">
+              <p className={`mt-2 w-full text-xs ${subscribeMessage.type === 'error' ? 'text-red-400' : 'text-green-400'}`} role="status">
                 {subscribeMessage.text}
               </p>
             )}

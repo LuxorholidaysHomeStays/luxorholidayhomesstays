@@ -1,15 +1,15 @@
+import Spinner from '../components/Spinner'
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { useServerRecovery } from "../context/ServerStatusContext"
-import { ChevronDown, ChevronLeft, ChevronRight, Heart } from "lucide-react"
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
 import PhotoGallery from "./PhotoGallery"
-import { useNavigate, useSearchParams, useLocation } from "react-router-dom"
-import { useAuth } from "../context/AuthContext"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { API_BASE_URL } from "../config/api"
-import { fetchVillasCached } from "../utils/apiClient"
-import { toast } from "../utils/toast"
+import { fetchVillasCached, getCachedVillas } from "../utils/apiClient"
 import { withCoverFirst, storageThumbUrl } from "../utils/villaImageUtils"
-import { fetchAllActiveOffers, lowestOfferAmountForDate } from "../utils/offersApi"
+import { fetchAllActiveOffers, getCachedActiveOffers, lowestOfferAmountForDate } from "../utils/offersApi"
+import MobileAllRoomsView from "../components/MobileAllRoomsView"
 
 // Custom CSS animations
 const styles = `
@@ -324,18 +324,23 @@ const villaImageCollections = {
 const PAGE_SIZE = 6
 
 const AllRooms = () => {
-  const [villas, setVillas] = useState([])
-  const [activeOffers, setActiveOffers] = useState([])
-  const [favorites, setFavorites] = useState(new Set())
+  const initialCachedVillas = useMemo(() => {
+    const c = getCachedVillas()
+    return Array.isArray(c) ? c : []
+  }, [])
+  const initialCachedOffers = useMemo(() => {
+    const c = getCachedActiveOffers()
+    return Array.isArray(c) ? c : []
+  }, [])
+  const [villas, setVillas] = useState(initialCachedVillas)
+  const [activeOffers, setActiveOffers] = useState(initialCachedOffers)
   const [sortBy, setSortBy] = useState("Featured")
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(initialCachedVillas.length === 0)
   const [error, setError] = useState(null)
   const [availabilityFailed, setAvailabilityFailed] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
   const navigate = useNavigate()
-  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { isAuthenticated, authToken } = useAuth()
   const guestsParam = searchParams.get("guests")
 
   // Hero search params: validate once here. Invalid, reversed or past ranges
@@ -370,12 +375,27 @@ const AllRooms = () => {
   const guestsInvalid = Boolean(guestsParam && guestsParam !== "Any" && guestsFilter === null)
   // Offers are priced for the searched check-in date when present, else today (IST).
   const offerDateStr = validCheckIn || todayIST
-  const offerPriceFor = (villa) => lowestOfferAmountForDate(activeOffers, villa.name, offerDateStr)
+  const offerPriceFor = useCallback(
+    (villa) => lowestOfferAmountForDate(activeOffers, villa.name, offerDateStr),
+    [activeOffers, offerDateStr]
+  )
+  const effectivePrice = useCallback(
+    (villa) => {
+      const base = Number(villa.price) || 0
+      const offer = offerPriceFor(villa)
+      return offer > 0 && (base <= 0 || offer < base) ? offer : base
+    },
+    [offerPriceFor]
+  )
   const formatChipDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
 
-  // Filter states
+  // Filter states (seed Destination from ?location= or ?destination=)
   const [priceRange, setPriceRange] = useState([0, null])
-  const [selectedTypes, setSelectedTypes] = useState([])
+  const [selectedTypes, setSelectedTypes] = useState(() => {
+    const locParam = (searchParams.get("location") || searchParams.get("destination") || "").trim()
+    if (!locParam || /^all(\s+locations)?$/i.test(locParam)) return []
+    return locParam.split(",").map((s) => s.trim()).filter(Boolean)
+  })
   const [selectedBedrooms, setSelectedBedrooms] = useState("Any")
   const [selectedAmenities, setSelectedAmenities] = useState([])
 
@@ -386,7 +406,7 @@ const AllRooms = () => {
   const [selectedVilla, setSelectedVilla] = useState(null)
   const [page, setPage] = useState(1)
 
-  const villasRef = useRef([])
+  const villasRef = useRef(initialCachedVillas)
   const requestSeqRef = useRef(0)
 
   // Local image collections are only a fallback when the DB has no images.
@@ -542,31 +562,6 @@ const AllRooms = () => {
   })
   useServerRecovery(() => reloadRef.current?.())
 
-  // Favorite villa IDs for the signed-in user (cleared on sign-out).
-  // Deduped per token while in flight: React StrictMode runs mount effects
-  // twice in dev, and the same request must not fire twice.
-  const favoritesReqRef = useRef({ token: null, promise: null })
-  useEffect(() => {
-    if (!isAuthenticated || !authToken) {
-      favoritesReqRef.current = { token: null, promise: null }
-      setFavorites(new Set())
-      return
-    }
-    let cancelled = false
-    if (!favoritesReqRef.current.promise || favoritesReqRef.current.token !== authToken) {
-      const promise = fetch(`${API_BASE_URL}/api/users/favorites`, { headers: { Authorization: `Bearer ${authToken}` } })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null)
-      favoritesReqRef.current = { token: authToken, promise }
-    }
-    favoritesReqRef.current.promise.then((data) => {
-      if (!cancelled && data?.success) {
-        setFavorites(new Set((data.favorites || []).map((f) => String(f.villaId || f.villa_id || "")).filter(Boolean)))
-      }
-    })
-    return () => { cancelled = true }
-  }, [isAuthenticated, authToken])
-
   const clearSearchParams = () => {
     const params = new URLSearchParams(searchParams)
     params.delete("checkIn")
@@ -624,10 +619,17 @@ const AllRooms = () => {
     return Math.max(10000, Math.ceil(max / 5000) * 5000)
   }, [villas])
   const maxBedrooms = useMemo(() => villas.reduce((mx, v) => Math.max(mx, v.bedrooms || 0), 0), [villas])
-  const allAmenities = useMemo(
-    () => [...new Set(villas.flatMap((v) => v.amenities || []))].sort((a, b) => a.localeCompare(b)),
-    [villas],
-  )
+  const allAmenities = useMemo(() => {
+    const byKey = new Map()
+    for (const v of villas) {
+      for (const raw of v.amenities || []) {
+        const clean = String(raw || "").trim()
+        const key = clean.toLowerCase()
+        if (clean && !byKey.has(key)) byKey.set(key, clean)
+      }
+    }
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b))
+  }, [villas])
 
   // Single derived pipeline: every filter/sort/search combines here, so no
   // two effects can overwrite each other's results.
@@ -635,12 +637,14 @@ const AllRooms = () => {
     const searchLower = searchTerm.toLowerCase().trim()
     const filtered = villas.filter((villa) => {
       const upperPrice = priceRange[1] == null ? Infinity : priceRange[1]
-      if (villa.price < priceRange[0] || villa.price > upperPrice) return false
+      const priceToCheck = effectivePrice(villa)
+      if (priceToCheck < priceRange[0] || priceToCheck > upperPrice) return false
       if (selectedTypes.length > 0 && !selectedTypes.some((type) => (villa.location || "").toLowerCase().includes(type.toLowerCase()))) return false
       if (selectedBedrooms !== "Any" && villa.bedrooms !== Number.parseInt(selectedBedrooms)) return false
       if (guestsFilter !== null && (villa.guests || 0) < guestsFilter) return false
       if (selectedAmenities.length > 0) {
-        const hasAll = selectedAmenities.every((amenity) => villa.amenities.some((a) => a.toLowerCase().includes(amenity.toLowerCase())))
+        const villaAmenityKeys = new Set((villa.amenities || []).map((a) => String(a || "").trim().toLowerCase()))
+        const hasAll = selectedAmenities.every((amenity) => villaAmenityKeys.has(String(amenity || "").trim().toLowerCase()))
         if (!hasAll) return false
       }
       if (searchLower) {
@@ -654,13 +658,13 @@ const AllRooms = () => {
     })
 
     const sorted = [...filtered]
-    if (sortBy === "Price: Low to High") sorted.sort((a, b) => a.price - b.price)
-    else if (sortBy === "Price: High to Low") sorted.sort((a, b) => b.price - a.price)
+    if (sortBy === "Price: Low to High") sorted.sort((a, b) => effectivePrice(a) - effectivePrice(b))
+    else if (sortBy === "Price: High to Low") sorted.sort((a, b) => effectivePrice(b) - effectivePrice(a))
     else if (sortBy === "Rating") sorted.sort((a, b) => b.rating - a.rating)
     else if (sortBy === "Recently Added") sorted.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
     else return sortVillasByPreferredOrder(sorted) // Featured
     return sorted
-  }, [villas, priceRange, selectedTypes, selectedBedrooms, selectedAmenities, searchTerm, sortBy, guestsFilter])
+  }, [villas, priceRange, selectedTypes, selectedBedrooms, selectedAmenities, searchTerm, sortBy, guestsFilter, effectivePrice])
 
   const totalPages = Math.max(1, Math.ceil(filteredVillas.length / PAGE_SIZE))
   const pagedVillas = filteredVillas.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -700,6 +704,14 @@ const AllRooms = () => {
     setPage((p) => (p > totalPages ? totalPages : p))
   }, [totalPages])
 
+  const syncLocationParam = (nextTypes) => {
+    const params = new URLSearchParams(searchParams)
+    if (nextTypes.length > 0) params.set("location", nextTypes.join(","))
+    else params.delete("location")
+    params.delete("destination")
+    setSearchParams(params, { replace: true })
+  }
+
   const clearFilters = () => {
     setPriceRange([0, null])
     setSelectedTypes([])
@@ -707,63 +719,21 @@ const AllRooms = () => {
     setSelectedAmenities([])
     setSearchTerm("")
     setSortBy("Featured")
+    clearSearchParams()
+    syncLocationParam([])
   }
 
-  const clearDestination = () => setSelectedTypes([])
-
-  const favoriteBusyRef = useRef(new Set())
-  const toggleFavorite = async (e, villa) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (!isAuthenticated || !authToken) {
-      toast.info("Please log in to save this villa to your favorites.")
-      navigate("/sign-in?redirect=" + encodeURIComponent(location.pathname + location.search))
-      return
-    }
-    const busyKey = String(villa.id || villa._id || "")
-    if (favoriteBusyRef.current.has(busyKey)) return // ignore rapid double-clicks
-    favoriteBusyRef.current.add(busyKey)
-    const villaId = String(villa.id || villa._id || "")
-    const isFav = favorites.has(villaId)
-    try {
-      if (isFav) {
-        const r = await fetch(`${API_BASE_URL}/api/users/favorites/${villaId}`, {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${authToken}` },
-        })
-        if (!r.ok) throw new Error("delete failed")
-        setFavorites((prev) => { const next = new Set(prev); next.delete(villaId); return next })
-        toast.success("Villa removed from your favorites.")
-      } else {
-        const r = await fetch(`${API_BASE_URL}/api/users/favorites`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
-          body: JSON.stringify({
-            villaId: villa._id || villa.id,
-            villaName: villa.name,
-            villaLocation: villa.location,
-            villaPrice: villa.price,
-            villaImage: villa.images && villa.images.length > 0 ? villa.images[0] : null,
-          }),
-        })
-        if (!r.ok) throw new Error("add failed")
-        setFavorites((prev) => new Set(prev).add(villaId))
-        toast.success("Villa added to your favorites!")
-      }
-    } catch (err) {
-      console.error("Error updating favorites:", err)
-      toast.error("There was a problem updating your favorites. Please try again.")
-    } finally {
-      favoriteBusyRef.current.delete(busyKey)
-    }
+  const clearDestination = () => {
+    setSelectedTypes([])
+    syncLocationParam([])
   }
 
   const handleTypeChange = (type) => {
-    if (selectedTypes.includes(type)) {
-      setSelectedTypes(selectedTypes.filter((t) => t !== type))
-    } else {
-      setSelectedTypes([...selectedTypes, type])
-    }
+    const next = selectedTypes.includes(type)
+      ? selectedTypes.filter((t) => t !== type)
+      : [...selectedTypes, type]
+    setSelectedTypes(next)
+    syncLocationParam(next)
   }
 
   const handleAmenityChange = (amenity) => {
@@ -796,16 +766,14 @@ const AllRooms = () => {
   // Show loading state
   if (loading) {
     return (
-      <div className="flex justify-center items-center min-h-[60vh] bg-white px-4">
-        <div className="text-center p-6 sm:p-8 rounded-2xl bg-white border border-gray-200 max-w-sm w-full">
-          <div className="relative mx-auto mb-6 w-16 h-16 sm:w-20 sm:h-20">
-            <div className="absolute inset-0 rounded-full border-t-4 border-b-4 border-[#D4AF37] animate-spin"></div>
-            <div className="absolute inset-2 rounded-full border-r-4 border-l-4 border-amber-200 animate-ping opacity-60"></div>
-          </div>
-          <p className="text-lg sm:text-xl text-gray-800 mb-1 font-semibold">Loading Villas</p>
-          <p className="text-xs sm:text-sm text-gray-500">Fetching the best stays for you...</p>
+      <>
+        <div className="md:hidden">
+          <MobileAllRoomsView />
         </div>
-      </div>
+        <div className="hidden md:flex justify-center items-center min-h-[40vh] w-full">
+          <Spinner />
+        </div>
+      </>
     )
   }
 
@@ -813,7 +781,11 @@ const AllRooms = () => {
     // with fallback data present we render the list under a warning banner)
   if (error && villas.length === 0) {
     return (
-      <div className="flex justify-center items-center min-h-[60vh] bg-white px-4">
+      <>
+        <div className="md:hidden">
+          <MobileAllRoomsView />
+        </div>
+        <div className="hidden md:flex justify-center items-center min-h-[60vh] bg-white px-4">
         <div className="text-center p-6 sm:p-8 rounded-2xl bg-white border border-gray-200 max-w-md w-full">
           <div className="mx-auto mb-4 w-16 h-16 rounded-full bg-red-50 flex items-center justify-center">
             <svg className="w-8 h-8 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -840,12 +812,17 @@ const AllRooms = () => {
           </div>
         </div>
       </div>
+      </>
     )
   }
 
   // Show villa listing page
   return (
-    <div className="min-h-screen bg-white">
+    <>
+      <div className="md:hidden">
+        <MobileAllRoomsView />
+      </div>
+      <div className="hidden md:block min-h-screen bg-white">
       {error && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-800 text-sm px-4 py-3 text-center" role="alert">
           We couldn&apos;t reach the server — showing the last loaded villas. Prices may be stale.{" "}
@@ -1163,6 +1140,12 @@ const AllRooms = () => {
                             decoding="async"
                             className="object-cover h-full w-full group-hover:scale-105 transition-transform duration-500 ease-out"
                             onError={(e) => {
+                              const fullUrl = images[currentImageIndex]
+                              if (!e.target.dataset.fbkFull && fullUrl && e.target.src !== fullUrl) {
+                                e.target.dataset.fbkFull = "1"
+                                e.target.src = fullUrl
+                                return
+                              }
                               if (e.target.dataset.fbk) return
                               e.target.dataset.fbk = "1"
                               e.target.src = "/placeholder.svg"
@@ -1174,17 +1157,6 @@ const AllRooms = () => {
                           </div>
                         )}
 
-                        {/* Favorite toggle */}
-                        <button
-                          type="button"
-                          onClick={(e) => toggleFavorite(e, villa)}
-                          aria-label={favorites.has(String(villa.id)) ? `Remove ${villa.name} from favorites` : `Save ${villa.name} to favorites`}
-                          aria-pressed={favorites.has(String(villa.id))}
-                          className="absolute left-3 top-3 z-10 rounded-full bg-black/40 backdrop-blur-sm p-2 text-white hover:bg-black/70 active:scale-95 transition-all"
-                        >
-                          <Heart className={`h-4 w-4 sm:h-5 sm:w-5 ${favorites.has(String(villa.id)) ? "fill-red-500 text-red-500" : ""}`} />
-                        </button>
-
                         {/* Navigation Arrows */}
                         {images.length > 1 && (
                           <>
@@ -1193,7 +1165,7 @@ const AllRooms = () => {
                               aria-label="Previous Image"
                               className="absolute left-2.5 top-1/2 -translate-y-1/2 bg-black/40 hover:bg-black/70
                               text-white rounded-full p-2 sm:p-2.5 transition-all
-                              opacity-90 sm:opacity-0 sm:group-hover:opacity-100 backdrop-blur-sm active:scale-95"
+                              opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 backdrop-blur-sm active:scale-95"
                             >
                               <ChevronLeft className="h-4 w-4 sm:h-5 sm:w-5" />
                             </button>
@@ -1202,7 +1174,7 @@ const AllRooms = () => {
                               aria-label="Next Image"
                               className="absolute right-2.5 top-1/2 -translate-y-1/2 bg-black/40 hover:bg-black/70
                               text-white rounded-full p-2 sm:p-2.5 transition-all
-                              opacity-90 sm:opacity-0 sm:group-hover:opacity-100 backdrop-blur-sm active:scale-95"
+                              opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 backdrop-blur-sm active:scale-95"
                             >
                               <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5" />
                             </button>
@@ -1416,6 +1388,7 @@ const AllRooms = () => {
         )}
       </div>
     </div>
+    </>
   )
 }
 

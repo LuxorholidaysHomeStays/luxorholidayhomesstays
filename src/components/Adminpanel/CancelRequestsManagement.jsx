@@ -108,7 +108,7 @@ const CancelRequestsManagement = () => {
       panel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       panel?.focus?.({ preventScroll: true });
     }
-  }, [showDetailsModal]);
+  }, [showDetailsModal, selectedRequest?.id, selectedRequest?._id]);
 
   // Escape closes the panel (unless an approval/rejection is mid-flight).
   useEffect(() => {
@@ -196,10 +196,11 @@ const CancelRequestsManagement = () => {
   // passed rather than as days remaining). The refund % itself is NOT
   // recomputed here — it was fixed by the backend at submission time.
   const calculateDaysUntilCheckIn = (checkIn) => {
-    const d = parseDate(checkIn);
-    if (!d) return null;
-    const moment = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 14, 0, 0, 0);
-    return Math.ceil((moment - new Date()) / (1000 * 60 * 60 * 24));
+    const raw = String(checkIn || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+    const momentMs = Date.parse(`${raw}T14:00:00+05:30`);
+    if (Number.isNaN(momentMs)) return null;
+    return Math.ceil((momentMs - Date.now()) / (1000 * 60 * 60 * 24));
   };
 
   const handleProcessRequest = async (status) => {
@@ -347,7 +348,7 @@ const CancelRequestsManagement = () => {
       
       {/* Filter and Search */}
       <div className="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="flex space-x-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             aria-pressed={filter === 'all'}
@@ -640,7 +641,7 @@ const CancelRequestsManagement = () => {
             )}
             
             {/* Action Buttons */}
-            <div className="flex justify-end space-x-3 pt-4 border-t">
+            <div className="flex flex-wrap justify-end gap-2 sm:gap-3 pt-4 border-t">
               <button
                 type="button"
                 onClick={() => setShowDetailsModal(false)}

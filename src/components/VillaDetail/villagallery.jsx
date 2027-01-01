@@ -252,8 +252,17 @@ export default function VillaGallery({ villa }) {
             return (
               <div
                 key={actualIndex}
-                className="relative group cursor-pointer overflow-hidden rounded-xl bg-gray-900"
+                role="button"
+                tabIndex={0}
+                aria-label={`View photo ${actualIndex + 1} of ${images.length}`}
+                className="relative group cursor-pointer overflow-hidden rounded-xl bg-gray-900 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]"
                 onClick={() => openModal(actualIndex)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    openModal(actualIndex)
+                  }
+                }}
               >
                 <img
                   src={encodeURI(image || "/placeholder.svg")}
@@ -272,7 +281,7 @@ export default function VillaGallery({ villa }) {
                 {isLast && (
                   <div className="absolute inset-0 bg-black/60 hover:bg-black/70 flex flex-col items-center justify-center transition-all duration-300">
                     <span className="text-white text-2xl font-bold text-center">
-                      +{images.length - 4}
+                      +{images.length - 5}
                     </span>
                     <span className="text-white text-xs font-medium tracking-wide mt-1">
                       More Photos

@@ -1,3 +1,4 @@
+import Spinner from '../components/Spinner'
 import { useState, useEffect, useRef } from "react"
 import { useParams, useNavigate, useLocation } from "react-router-dom"
 import { API_BASE_URL } from "../config/api"
@@ -25,33 +26,21 @@ import {
   Share2,
 } from "lucide-react"
 
-// Import villa images from src/assets for Vite asset hashing
-import AP1 from "../assets/villas/AmrithPalace/AP8.jpg"
-import EC1 from "../assets/villas/eastcoastvilla/EC1.jpg"
-import anandvilla1 from "../assets/villas/empireanandvillasamudra/anandvilla1.jpg"
-import RW1 from "../assets/villas/ramwatervilla/RW19.jpg"
-import LAV1 from "../assets/villas/LavishVilla 1/lvone18.jpg"
-import LAV2 from "../assets/villas/LavishVilla 2/lvtwo22.jpg"
-import LAV3 from "../assets/villas/LavishVilla 3/lvthree5.jpg"
-import OPAL5 from "../assets/villas/opal/opal5.jpg"
-import HERMES1 from "../assets/villas/hermesvilla/hermes1.jpg"
-import RAMNEW1 from "../assets/villas/ramnewwatervilla/ramnew1.jpg"
-import ROOFTOP1 from "../assets/villas/rooftopvilla/rooftop1.jpg"
-
+// Fallback paths (live cover images come from coverForName via Supabase)
 const villaImageMap = {
-  "Amrith Palace": AP1,
-  "East Coast Villa": EC1,
-  "Empire Anand Villa Samudra": anandvilla1,
-  "Ram Water Villa": RW1,
-  "Lavish Villa I": LAV1,
-  "Lavish Villa II": LAV2,
-  "Lavish Villa III": LAV3,
-  "Opal Villa": OPAL5,
-  "Opal": OPAL5,
-  "Hermes Villa 4Bhk": HERMES1,
-  "Ram New Water Villa 5Bhk": RAMNEW1,
-  "Rooftop Villa 2Bhk": ROOFTOP1,
-  default: AP1,
+  "Amrith Palace": "/AmrithPalace/AP8.jpg",
+  "East Coast Villa": "/eastcoastvilla/EC1.jpg",
+  "Empire Anand Villa Samudra": "/empireanandvillasamudra/anandvilla1.jpg",
+  "Ram Water Villa": "/ramwatervilla/RW19.jpg",
+  "Lavish Villa I": "/LavishVilla 1/lvone18.jpg",
+  "Lavish Villa II": "/LavishVilla 2/lvtwo22.jpg",
+  "Lavish Villa III": "/LavishVilla 3/lvthree5.jpg",
+  "Opal Villa": "/opal/opal5.jpg",
+  "Opal": "/opal/opal5.jpg",
+  "Hermes Villa 4Bhk": "/hermesvilla/hermes1.jpg",
+  "Ram New Water Villa 5Bhk": "/ramnewwatervilla/ramnew1.jpg",
+  "Rooftop Villa 2Bhk": "/rooftopvilla/rooftop1.jpg",
+  default: "/AmrithPalace/AP8.jpg",
 }
 
 const getVillaImage = (villaName) => {
@@ -172,6 +161,46 @@ const resolveBookingAddress = (booking) => {
   return address && typeof address === "object" ? address : booking?.address || booking?.primaryAddress || null
 }
 
+// Module-scope helpers: the mobile pass and desktop sections both call these,
+// so they must NOT be nested inside a sub-component (that caused the
+// "formatPhoneNumber is not defined" crash on the booking pass).
+const formatPhoneNumber = (phone, countryCode) => {
+  if (!phone) return "Not provided"
+  const raw = String(phone).trim()
+  let cc = countryCode ? String(countryCode).trim() : ""
+  let digits = raw.replace(/\D/g, "")
+  if (!cc) {
+    const plusMatch = raw.match(/^\+\s*(\d{1,4})/)
+    if (plusMatch) cc = `+${plusMatch[1]}`
+  }
+  if (!cc && digits.length === 12 && digits.startsWith("91")) {
+    cc = "+91"
+  }
+  if (cc) {
+    const ccDigits = cc.replace(/\D/g, "")
+    if (ccDigits && digits.startsWith(ccDigits) && digits.length > ccDigits.length) {
+      digits = digits.slice(ccDigits.length)
+    }
+  }
+  let formattedPhone
+  if (digits.length === 10) {
+    formattedPhone = digits.replace(/(\d{3})(\d{3})(\d{4})/, "$1 $2 $3")
+  } else if (digits.length > 10) {
+    formattedPhone = digits.replace(/(\d{2})(\d{4})(\d{4})$/, "$1 $2 $3")
+  } else {
+    formattedPhone = digits
+  }
+  return `${cc} ${formattedPhone}`.trim()
+}
+
+const formatAddressLine = (address) => {
+  if (!address) return ""
+  if (typeof address === "string") return address
+  return [address.street, address.city, address.state, address.country, address.zipCode]
+    .filter(Boolean)
+    .join(", ")
+}
+
 const BookingAddressDisplay = ({ address, booking }) => {
   if (!address || (!address.street && !address.city && !address.state && !address.country)) {
     return (
@@ -182,19 +211,13 @@ const BookingAddressDisplay = ({ address, booking }) => {
     )
   }
 
-  const formatAddress = () => {
-    const addressParts = [address.street, address.city, address.state, address.country, address.zipCode].filter(Boolean)
-
-    return addressParts.join(", ")
-  }
-
   return (
     <div className="space-y-3 sm:space-y-4">
       <div>
         <div className="text-xs sm:text-sm text-gray-500 mb-1">Booking Address</div>
         <div className="flex items-start gap-1 sm:gap-2">
           <MapPin className="h-3 w-3 sm:h-4 sm:w-4 text-gray-500 mt-1 flex-shrink-0" />
-          <div className="text-gray-700 text-xs sm:text-sm leading-relaxed">{formatAddress()}</div>
+          <div className="text-gray-700 text-xs sm:text-sm leading-relaxed">{formatAddressLine(address)}</div>
         </div>
       </div>
 
@@ -267,14 +290,27 @@ const CancellationRequestStatus = ({ booking }) => {
   )
 }
 
+const bookingDetailSwrCache = new Map(); // id -> booking
+if (typeof window !== "undefined") {
+  window.addEventListener("luxor:auth-clear", () => {
+    bookingDetailSwrCache.clear();
+  });
+}
+
 const BookingDetails = () => {
   const { id } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const { userData, authToken, logout } = useAuth()
+  const { userData, authToken, logout, loggingOutRef } = useAuth()
 
-  const [booking, setBooking] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const cachedBooking = id ? bookingDetailSwrCache.get(String(id)) : null
+  const [booking, setBooking] = useState(cachedBooking || null)
+  const bookingRef = useRef(cachedBooking || null)
+  const fetchSeqRef = useRef(0)
+  useEffect(() => {
+    bookingRef.current = booking
+  }, [booking])
+  const [loading, setLoading] = useState(!cachedBooking)
   const [error, setError] = useState(null)
   const [isPrintView, setIsPrintView] = useState(false)
   const [showCancelModal, setShowCancelModal] = useState(false)
@@ -296,8 +332,10 @@ const BookingDetails = () => {
 
   useEffect(() => {
     if (!authToken) {
-      toast.warning("Please log in to view your booking details.");
-      navigate("/sign-in", { state: { from: location.pathname }, replace: true });
+      if (!loggingOutRef?.current) {
+        toast.warning("Please log in to view your booking details.");
+        navigate("/sign-in", { state: { from: location.pathname }, replace: true });
+      }
       return;
     }
     if (bookingId) {
@@ -329,17 +367,21 @@ const BookingDetails = () => {
   }, [showCancelModal, isCancelling])
 
   const fetchBookingDetails = async () => {
+    const seq = ++fetchSeqRef.current
     try {
-      setLoading(true)
+      if (!bookingRef.current) setLoading(true)
 
       const token = authToken || localStorage.getItem("authToken")
       const response = await fetch(`${API_BASE_URL}/api/bookings/${bookingId}`, {
         method: "GET",
+        cache: "no-store",
+        credentials: "include",
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
       })
+      if (seq !== fetchSeqRef.current) return
 
       if (response.status === 401) {
         await logout()
@@ -362,7 +404,9 @@ const BookingDetails = () => {
       }
 
       const data = await response.json()
-      setBooking(data.booking || data.data || data)
+      const nextBooking = data.booking || data.data || data
+      if (id && nextBooking) bookingDetailSwrCache.set(String(id), nextBooking)
+      setBooking(nextBooking)
       setError(null)
       setLoading(false)
     } catch (err) {
@@ -436,11 +480,11 @@ const BookingDetails = () => {
         
         data = text ? JSON.parse(text) : {}
       } catch {
-        throw new Error("Invalid server response")
+        throw new Error("Something went wrong. Please try again.")
       }
 
       if (!response.ok) {
-        throw new Error(data.error || `Cancellation request failed (${response.status})`)
+        throw new Error(data.error || "Could not submit your cancellation request. Please try again.")
       }
 
       if (!data.success) {
@@ -450,23 +494,22 @@ const BookingDetails = () => {
       
 
       // Update booking with cancellation pending status
-      setBooking({
+      const updatedBooking = {
         ...booking,
         processingCancel: false,
         cancelRequestPending: true,
         cancelRequestId: data.cancelRequest?.id,
         refundAmount: data.cancelRequest?.refundAmount || 0,
         refundPercentage: data.cancelRequest?.refundPercentage || 0,
-      })
+      }
+      setBooking(updatedBooking)
+      if (id) bookingDetailSwrCache.set(String(id), updatedBooking)
+      window.dispatchEvent(new CustomEvent("luxor:bookings-invalidate"))
 
       setCancelSuccess(true)
+      setIsCancelling(false)
+      cancelInFlightRef.current = false
       toast.success("Cancellation request submitted successfully. Awaiting admin approval.")
-
-      setTimeout(() => {
-        setShowCancelModal(false)
-        setIsCancelling(false)
-        cancelInFlightRef.current = false
-      }, 2000)
     } catch (err) {
       // Remove processing state FIRST so a toast failure can never strand the
       // modal in its "Cancelling..." state with the page overlay locked.
@@ -588,7 +631,7 @@ const BookingDetails = () => {
       document.body.appendChild(a)
       a.click()
       a.remove()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (e) {
       toast.error(friendlyErrorMessage(e, `Could not download the ${kind}. Please try again.`))
     } finally {
@@ -646,7 +689,7 @@ const BookingDetails = () => {
       document.execCommand("copy")
       toast.success("Booking link copied to clipboard!")
     } catch (err) {
-      toast.error("Unable to copy. Please copy this link manually: " + window.location.href)
+      toast.error("Unable to copy the link. Please copy it from your browser's address bar.")
     }
     document.body.removeChild(textArea)
   }
@@ -665,8 +708,17 @@ const BookingDetails = () => {
     if (!dateString) return "Not specified"
     const d = new Date(dateString)
     if (Number.isNaN(d.getTime())) return "Not specified"
-    const options = { month: "short", day: "numeric", year: "numeric" }
+    const options = { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }
     return d.toLocaleDateString(undefined, options)
+  }
+
+  const formatTimestampIST = (ts) => {
+    if (!ts) return "Not specified"
+    const d = new Date(ts)
+    if (Number.isNaN(d.getTime())) return "Not specified"
+    const datePart = d.toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Kolkata" })
+    const timePart = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }).toUpperCase()
+    return `${datePart} · ${timePart}`
   }
 
   const getStatusIcon = (status) => {
@@ -704,43 +756,6 @@ const BookingDetails = () => {
       guestInfo?.phone &&
       String(booking.phone).replace(/\D/g, "").slice(-10) === String(guestInfo.phone).replace(/\D/g, "").slice(-10)
     )
-
-    const formatPhoneNumber = (phone, countryCode) => {
-      if (!phone) return "Not provided"
-
-      const raw = String(phone).trim()
-      let cc = countryCode ? String(countryCode).trim() : ""
-      let digits = raw.replace(/\D/g, "")
-
-      // Prefer the country code stored on the number itself; the guest-details
-      // API does not always send one, and the old code printed "undefined".
-      if (!cc) {
-        const plusMatch = raw.match(/^\+\s*(\d{1,4})/)
-        if (plusMatch) cc = `+${plusMatch[1]}`
-      }
-      // Legacy rows stored as 91XXXXXXXXXX with no separator.
-      if (!cc && digits.length === 12 && digits.startsWith("91")) {
-        cc = "+91"
-      }
-
-      if (cc) {
-        const ccDigits = cc.replace(/\D/g, "")
-        if (ccDigits && digits.startsWith(ccDigits) && digits.length > ccDigits.length) {
-          digits = digits.slice(ccDigits.length)
-        }
-      }
-
-      let formattedPhone
-      if (digits.length === 10) {
-        formattedPhone = digits.replace(/(\d{3})(\d{3})(\d{4})/, "$1 $2 $3")
-      } else if (digits.length > 10) {
-        formattedPhone = digits.replace(/(\d{2})(\d{4})(\d{4})$/, "$1 $2 $3")
-      } else {
-        formattedPhone = digits
-      }
-
-      return `${cc} ${formattedPhone}`.trim()
-    }
 
     return (
       <div className="space-y-3 sm:space-y-4">
@@ -809,23 +824,27 @@ const BookingDetails = () => {
   }
 
   if (loading) {
-    return (
-      <div className="min-h-screen pt-28 flex flex-col items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-12 w-12 sm:h-16 sm:w-16 border-4 border-yellow-500 border-t-transparent mb-4"></div>
-        <p className="text-yellow-600 text-sm sm:text-base">Loading booking details...</p>
-      </div>
-    )
+    return <Spinner fullHeight />
   }
 
   if (error) {
     return (
-      <div className="min-h-screen pt-28 px-4 md:px-12 lg:px-16 xl:px-24 bg-gray-50">
+      <div className="min-h-screen pt-6 md:pt-28 px-4 md:px-12 lg:px-16 xl:px-24 bg-gray-50">
+        <div className="md:hidden mb-4">
+          <button
+            type="button"
+            onClick={() => navigate("/my-bookings")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-gray-200 text-sm font-medium text-gray-800 shadow-sm"
+          >
+            Back to My Bookings
+          </button>
+        </div>
         <div className="flex flex-col items-center justify-center min-h-[60vh]">
           <div className="bg-white p-6 sm:p-8 rounded-xl text-center max-w-md mx-auto border border-gray-200 shadow-md">
             <div className="mb-6">
               <AlertCircle className="w-16 h-16 mx-auto text-red-500 mb-4" />
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold mb-3 text-red-600">Error Loading Booking Details</h2>
+            <h2 className="text-xl sm:text-2xl font-bold mb-3 text-red-600">Couldn't Load Booking Details</h2>
             <p className="mb-6 text-sm sm:text-base text-gray-600">{error}</p>
             <div className="space-y-3">
               <button
@@ -849,7 +868,16 @@ const BookingDetails = () => {
 
   if (!booking) {
     return (
-      <div className="min-h-screen pt-28 px-4 md:px-12 lg:px-16 xl:px-24 bg-gray-50">
+      <div className="min-h-screen pt-6 md:pt-28 px-4 md:px-12 lg:px-16 xl:px-24 bg-gray-50">
+        <div className="md:hidden mb-4">
+          <button
+            type="button"
+            onClick={() => navigate("/my-bookings")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-gray-200 text-sm font-medium text-gray-800 shadow-sm"
+          >
+            Back to My Bookings
+          </button>
+        </div>
         <div className="flex flex-col items-center justify-center min-h-[60vh]">
           <div className="bg-white p-6 sm:p-8 rounded-xl text-center max-w-md mx-auto border border-gray-200 shadow-md">
             <div className="mb-6">
@@ -879,13 +907,225 @@ const BookingDetails = () => {
     )
   }
 
-  return (
-    <div
-      className={`min-h-screen ${isPrintView ? "print-mode" : "pt-28"} px-4 md:px-12 lg:px-16 xl:px-24 pb-16 bg-gray-50`}
-    >
-      <PrintStyles />
+  const mStatusStyle = (st) => {
+    const s = String(st || "").toLowerCase()
+    if (s === "confirmed") return "bg-emerald-50 text-emerald-700 border-emerald-200"
+    if (s === "pending") return "bg-amber-50 text-[#9F7514] border-amber-200"
+    if (s === "cancelled") return "bg-red-50 text-red-600 border-red-200"
+    if (s === "completed") return "bg-blue-50 text-blue-700 border-blue-200"
+    return "bg-gray-100 text-gray-700 border-gray-200"
+  }
 
-      <div className={`${isPrintView ? "print-container" : "max-w-5xl mx-auto"}`}>
+  return (
+    <div className="relative">
+      {/* Mobile-Only District-Style Frosted Glass E-Pass View */}
+      {!isPrintView && (
+        <div
+          className="md:hidden min-h-screen bg-[#FAF8F5] text-[#1A1A1A] pb-28 relative overflow-x-clip no-print"
+          style={{ fontFamily: "'Outfit', sans-serif" }}
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed top-0 left-0 right-0 h-64 bg-gradient-to-b from-[#F5E7C1]/50 via-[#FAF4E6]/25 to-transparent"
+          />
+
+          <header className="sticky top-0 z-30 bg-[#FAF8F5]/80 backdrop-blur-xl border-b border-white/75 px-4 py-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => navigate("/my-bookings")}
+                aria-label="Back to My Bookings"
+                className="w-9 h-9 rounded-full luxor-glass flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+              >
+                <ArrowLeft className="w-4 h-4 text-[#1A1A1A]" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-[16.5px] font-bold tracking-[-0.02em] truncate">
+                  Booking Pass
+                </h1>
+                <p className="text-[11px] text-[#70685A] truncate">
+                  Ref #{getShortConfirmationId(booking, id)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border capitalize ${mStatusStyle(booking.status)}`}>
+                {booking.status || "pending"}
+              </span>
+            </div>
+          </header>
+
+          <div className="px-4 pt-4 space-y-4 relative z-10">
+            {/* Hero Villa Ticket Card */}
+            <div className="luxor-glass-strong rounded-[26px] overflow-hidden">
+              <div className="relative h-44 bg-[#ECE6DA]">
+                <img
+                  src={coverForName(coverMap, booking.villaName) || getVillaImage(booking.villaName)}
+                  alt={booking.villaName || "Villa"}
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-transparent" />
+                <div className="absolute bottom-3 left-4 right-4 text-white">
+                  <h2 className="text-[20px] font-bold tracking-[-0.02em] leading-tight">
+                    {booking.villaName || "Luxury Villa"}
+                  </h2>
+                  <p className="text-[12px] text-white/85 flex items-center gap-1 mt-0.5 truncate">
+                    <MapPin className="w-3.5 h-3.5 text-[#F5DE93] shrink-0" />
+                    <span className="truncate">{booking.location || "Chennai, Tamil Nadu"}</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-4 space-y-3">
+                <div className="grid grid-cols-2 gap-3 pb-3 border-b border-dashed border-[#DFD6C3]">
+                  <div>
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#8C8373]">
+                      Check-in
+                    </span>
+                    <p className="text-[14px] font-bold text-[#1A1A1A] mt-0.5">
+                      {formatShortDate(booking.checkIn)}
+                    </p>
+                    <p className="text-[11.5px] text-[#70685A]">
+                      {booking.checkInTime ? formatTime12h(booking.checkInTime) : "2:00 PM"}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#8C8373]">
+                      Check-out
+                    </span>
+                    <p className="text-[14px] font-bold text-[#1A1A1A] mt-0.5">
+                      {formatShortDate(booking.checkOut)}
+                    </p>
+                    <p className="text-[11.5px] text-[#70685A]">
+                      {booking.checkOutTime ? formatTime12h(booking.checkOutTime) : "11:00 AM"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-2xl bg-white/75 border border-[#EDE6D8] py-2.5 px-1">
+                    <span className="block text-[10px] text-[#8C8373] font-semibold">Guests</span>
+                    <span className="text-[13.5px] font-bold text-[#1A1A1A]">
+                      {booking.guests || "—"}
+                    </span>
+                  </div>
+                  <div className="rounded-2xl bg-white/75 border border-[#EDE6D8] py-2.5 px-1">
+                    <span className="block text-[10px] text-[#8C8373] font-semibold">Nights</span>
+                    <span className="text-[13.5px] font-bold text-[#1A1A1A]">
+                      {booking.totalDays || "—"}
+                    </span>
+                  </div>
+                  <div className="rounded-2xl bg-white/75 border border-[#EDE6D8] py-2.5 px-1">
+                    <span className="block text-[10px] text-[#8C8373] font-semibold">Total</span>
+                    <span className="text-[13.5px] font-bold text-[#9F7514]">
+                      {booking.totalAmount > 0 ? `₹${Number(booking.totalAmount).toLocaleString("en-IN")}` : "—"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Guest Info Card */}
+            <div className="luxor-glass-strong rounded-[22px] p-4 space-y-2.5">
+              <h3 className="text-[12px] font-bold uppercase tracking-wider text-[#8C8373]">
+                Guest Information
+              </h3>
+              <div className="flex items-center justify-between text-[13.5px]">
+                <span className="text-[#70685A]">Primary guest</span>
+                <span className="font-semibold text-[#1A1A1A]">{booking.guestName || "—"}</span>
+              </div>
+              {booking.email && (
+                <div className="flex items-center justify-between text-[13px] gap-2">
+                  <span className="text-[#70685A] shrink-0">Email</span>
+                  <span className="font-medium text-[#1A1A1A] truncate">{booking.email}</span>
+                </div>
+              )}
+              {booking.phone && (
+                <div className="flex items-center justify-between text-[13px]">
+                  <span className="text-[#70685A]">Phone</span>
+                  <span className="font-medium text-[#1A1A1A]">{formatPhoneNumber(booking.phone)}</span>
+                </div>
+              )}
+              {resolveBookingAddress(booking) && (
+                <div className="pt-2 border-t border-[#EDE6D8] text-[12.5px] text-[#5C5549]">
+                  <span className="block text-[10.5px] font-semibold text-[#8C8373] mb-0.5">Address</span>
+                  <span>{formatAddressLine(resolveBookingAddress(booking))}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Documents Row */}
+            <div className="luxor-glass-strong rounded-[22px] p-4 space-y-2.5">
+              <h3 className="text-[12px] font-bold uppercase tracking-wider text-[#8C8373]">
+                Documents &amp; Support
+              </h3>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => downloadBookingDoc("receipt")}
+                  disabled={!(booking.isPaid || booking.status === "confirmed" || booking.status === "completed") || Boolean(downloadingKind)}
+                  className="py-2.5 px-3 rounded-2xl luxor-glass text-[12.5px] font-semibold text-[#1A1A1A] flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#B88A1E]" />
+                  <span>{downloadingKind === "receipt" ? "Loading…" : "Receipt"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={togglePrintView}
+                  className="py-2.5 px-3 rounded-2xl bg-[#1A1A1A] text-white text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5 text-[#D4AF37]" />
+                  <span>Print Pass</span>
+                </button>
+              </div>
+              {booking.isPaid && (
+                <button
+                  type="button"
+                  onClick={() => downloadBookingDoc("invoice")}
+                  disabled={Boolean(downloadingKind)}
+                  className="w-full py-2.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white text-[13px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-60 shadow-[0_6px_16px_rgba(184,138,30,0.28)]"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{downloadingKind === "invoice" ? "Downloading…" : "Download Tax Invoice"}</span>
+                </button>
+              )}
+              <a
+                href="mailto:luxorholidayhomestays@gmail.com"
+                className="block text-center text-[11.5px] text-[#7A746A] pt-1"
+              >
+                Need help? <span className="font-semibold text-[#9F7514] underline">luxorholidayhomestays@gmail.com</span>
+              </a>
+            </div>
+
+            {/* Cancellation Action */}
+            {(booking.status === "confirmed" || booking.status === "pending") && !booking.cancelRequestPending && (
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(true)}
+                className="w-full py-3 rounded-2xl bg-red-50 border border-red-200 text-red-600 text-[13px] font-semibold flex items-center justify-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4" />
+                Request Cancellation
+              </button>
+            )}
+            {booking.cancelRequestPending && (
+              <div className="w-full py-3 rounded-2xl bg-amber-50 border border-amber-200 text-[#9F7514] text-[13px] font-semibold flex items-center justify-center gap-2">
+                <Clock className="w-4 h-4 animate-pulse" />
+                Cancellation Pending Approval
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Desktop View (unchanged) + shared Print View */}
+      <div
+        className={`${isPrintView ? "block" : "hidden md:block"} min-h-screen ${isPrintView ? "print-mode" : "pt-28"} px-4 md:px-12 lg:px-16 xl:px-24 pb-16 bg-gray-50`}
+      >
+        <PrintStyles />
+
+        <div className={`${isPrintView ? "print-container" : "max-w-5xl mx-auto"}`}>
         {/* Back Navigation */}
         {!isPrintView && (
           <button
@@ -932,8 +1172,8 @@ const BookingDetails = () => {
               </button>
               <button
                 onClick={() => downloadBookingDoc("receipt")}
-                disabled={booking.status === "pending" || downloadingKind === "receipt"}
-                title={booking.status === "pending" ? "Receipt is available after payment confirmation" : undefined}
+                disabled={!(booking.isPaid || booking.status === "confirmed" || booking.status === "completed") || Boolean(downloadingKind)}
+                title={!(booking.isPaid || booking.status === "confirmed" || booking.status === "completed") ? "Receipt is available after payment confirmation" : undefined}
                 className="flex items-center gap-1 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg bg-white text-gray-700 text-xs sm:text-sm font-medium hover:bg-gray-50 transition-colors border border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Download className="h-3 w-3 sm:h-4 sm:w-4" />
@@ -942,7 +1182,7 @@ const BookingDetails = () => {
               {booking.isPaid && (
                 <button
                   onClick={() => downloadBookingDoc("invoice")}
-                  disabled={downloadingKind === "invoice"}
+                  disabled={Boolean(downloadingKind)}
                   className="flex items-center gap-1 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg bg-white text-gray-700 text-xs sm:text-sm font-medium hover:bg-gray-50 transition-colors border border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Download className="h-3 w-3 sm:h-4 sm:w-4" />
@@ -1098,10 +1338,7 @@ const BookingDetails = () => {
                   <div>
                     Booking Date:{" "}
                     <span className="font-medium">
-                      {formatShortDate(booking.bookingDate || booking.createdAt)}
-                      {(booking.bookingDate || booking.createdAt) && (
-                        <> · {new Date(booking.bookingDate || booking.createdAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase()}</>
-                      )}
+                      {formatTimestampIST(booking.bookingDate || booking.createdAt)}
                     </span>
                   </div>
                   <div>
@@ -1202,7 +1439,7 @@ const BookingDetails = () => {
                   <div
                     className={`font-semibold text-xs sm:text-sm ${booking.isPaid ? "text-emerald-600" : "text-amber-600"}`}
                   >
-                    {booking.isPaid ? "Paid" : booking.status === "pending" ? "Awaiting Payment" : "Payment Due at Hotel"}
+                    {booking.isPaid ? "Paid" : booking.status === "pending" ? "Awaiting Payment" : "Payment Due at Property"}
                   </div>
                 </div>
 
@@ -1322,17 +1559,33 @@ const BookingDetails = () => {
           </div>
         )}
       </div>
+      </div>
 
-      {/* Cancellation Modal */}
+      {/* Cancellation Modal (shared mobile + desktop) */}
       {showCancelModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => !isCancelling && setShowCancelModal(false)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="cancel-booking-title" className="bg-white rounded-xl p-4 sm:p-6 max-w-md w-full border border-gray-200 shadow-lg" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => {
+            if (!isCancelling) {
+              setShowCancelModal(false)
+              setCancellationReason("")
+              setCancelSuccess(false)
+            }
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-labelledby="cancel-booking-title" className="bg-white rounded-xl p-4 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto border border-gray-200 shadow-lg" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-4 sm:mb-6">
               <h3 id="cancel-booking-title" className="text-lg sm:text-xl font-bold text-gray-800">Cancel Booking</h3>
               <button
+                type="button"
+                disabled={isCancelling}
                 aria-label="Close cancellation dialog"
-                onClick={() => setShowCancelModal(false)}
-                className="p-1 rounded-full hover:bg-gray-100 text-gray-500 hover:text-gray-700"
+                onClick={() => {
+                  setShowCancelModal(false)
+                  setCancellationReason("")
+                  setCancelSuccess(false)
+                }}
+                className="p-1 rounded-full hover:bg-gray-100 text-gray-500 hover:text-gray-700 disabled:opacity-40"
               >
                 <X className="h-4 w-4 sm:h-5 sm:w-5" />
               </button>
@@ -1347,11 +1600,12 @@ const BookingDetails = () => {
                       <h4 className="font-semibold text-amber-700 text-sm sm:text-base">
                         Are you sure you want to cancel?
                       </h4>
-                      {/* Calculate days until check-in and display refund percentage */}
+                      {/* Calculate days until check-in (IST) and display refund percentage */}
                       {(() => {
-                        const daysUntilCheckIn = Math.ceil(
-                          (new Date(booking.checkIn).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
-                        )
+                        const checkInDay = String(booking.checkIn || "").slice(0, 10)
+                        const checkInTime = String(booking.checkInTime || "14:00").slice(0, 5)
+                        const checkInIstMs = checkInDay ? new Date(`${checkInDay}T${checkInTime}:00+05:30`).getTime() : new Date(booking.checkIn).getTime()
+                        const daysUntilCheckIn = Math.ceil((checkInIstMs - Date.now()) / (1000 * 60 * 60 * 24))
                         let refundPercentage = 0
                         if (daysUntilCheckIn > 30) {
                           refundPercentage = 75
