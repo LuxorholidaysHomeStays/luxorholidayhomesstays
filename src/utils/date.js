@@ -79,3 +79,36 @@ export function formatDateLabel(value) {
   if (!date) return ''
   return `${pad(date.getDate())} ${MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`
 }
+
+const IST_PARTS_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  hour12: false,
+})
+
+// Returns { todayYMD, hour } in Asia/Kolkata.
+export function getISTClock(now = new Date()) {
+  const parts = IST_PARTS_FORMATTER.formatToParts(now)
+  const map = {}
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value
+  }
+  const todayYMD = `${map.year}-${map.month}-${map.day}`
+  const hour = Number(map.hour) % 24
+  return { todayYMD, hour }
+}
+
+// Same-day check-in closes at 2:00 PM IST (14:00).
+export function isSameDayCutoffPassedIST(now = new Date()) {
+  return getISTClock(now).hour >= 14
+}
+
+export function minCheckInYMD(now = new Date()) {
+  const { todayYMD, hour } = getISTClock(now)
+  if (hour < 14) return todayYMD
+  const d = parseDay(todayYMD)
+  return formatDay(addDays(d, 1))
+}

@@ -72,7 +72,7 @@ export default function MobileAboutView() {
         </div>
         <button
           type="button"
-          onClick={() => navigate("/")}
+          onClick={() => navigate("/all-villas")}
           className="px-3.5 py-2 rounded-full luxor-glass text-[12px] font-semibold text-[#9F7514] active:scale-95 transition-transform"
         >
           Villas
@@ -199,7 +199,7 @@ export default function MobileAboutView() {
 
           <button
             type="button"
-            onClick={() => navigate("/")}
+            onClick={() => navigate("/all-villas")}
             className="w-full py-3 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white text-[13.5px] font-bold shadow-[0_8px_20px_rgba(184,138,30,0.3)] flex items-center justify-center gap-1"
           >
             <span>Explore Our Villas</span>

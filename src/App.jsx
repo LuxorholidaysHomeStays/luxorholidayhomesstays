@@ -85,7 +85,7 @@ function App() {
   const isOwnerPath = pathname.startsWith('/owner');
   const isVillaPage = pathname.startsWith('/villa') || pathname.startsWith('/villas');
   const isHomePath = pathname === '/home';
-  const hideMobileNavbar = isHomePath || pathname === '/' || pathname === '/my-bookings' || pathname.startsWith('/booking') || pathname === '/about' || pathname === '/contact' || pathname === '/sign-in' || pathname === '/list-property' || pathname === '/profile';
+  const hideMobileNavbar = isHomePath || pathname === '/' || pathname === '/all-villas' || pathname === '/my-bookings' || pathname.startsWith('/booking') || pathname === '/about' || pathname === '/contact' || pathname === '/sign-in' || pathname === '/list-property' || pathname === '/profile';
   const hideNavbar = isOwnerPath || isVillaPage;
   // These pages render the admin Layout with its own sidebar/top bar. The
   // public language selector and WhatsApp button would otherwise sit on top
@@ -159,7 +159,8 @@ function App() {
                 <Suspense fallback={<LoadingFallback />}>
                   <Routes>
                     {/* Public routes */}
-                    <Route path='/' element={<AllRooms />} />
+                    <Route path='/' element={typeof window !== 'undefined' && window.innerWidth < 768 ? <Navigate to="/home" replace /> : <AllRooms />} />
+                    <Route path='/all-villas' element={<AllRooms />} />
                     <Route path='/home' element={<Home />} />
                     <Route path='/villa/:id' element={<VillaDetails />} />
                     <Route path='/villas/:id' element={<VillaDetails />} /> {/* Support both URL patterns */}

@@ -98,7 +98,7 @@ export default function MobileContactView() {
         </div>
         <button
           type="button"
-          onClick={() => navigate("/")}
+          onClick={() => navigate("/all-villas")}
           className="px-3.5 py-2 rounded-full luxor-glass text-[12px] font-semibold text-[#9F7514] active:scale-95 transition-transform"
         >
           Villas

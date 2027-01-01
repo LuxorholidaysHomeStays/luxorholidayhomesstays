@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef, useMemo } from "react"
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 
-import { isWeekendDay, addMonths , parseDay } from "../../utils/date"
+import { isWeekendDay, addMonths, minCheckInYMD, parseDay } from "../../utils/date"
 import { fetchVillaOffers, lowestOfferAmountForDate } from "../../utils/offersApi"
 import { useServerRecovery } from "../../context/ServerStatusContext"
 
@@ -273,8 +273,9 @@ export default function UnifiedCalendar({
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
-    // Past dates cannot be selected.
-    if (date < today) return
+    // Past dates (and today after 2:00 PM IST) cannot be selected as check-in.
+    const minCheckIn = minCheckInYMD()
+    if (dateStr < minCheckIn) return
 
     // In checkout mode after selecting check-in, a blocked/booked check-in day
     // (or Friday after Thursday midweek) is still valid as check-out because
@@ -421,15 +422,16 @@ export default function UnifiedCalendar({
             const today = new Date()
             today.setHours(0, 0, 0, 0)
             const todayStr = today.toDateString()
+            const minCheckIn = minCheckInYMD()
             const isOpal = (villa?.name || "").trim().toLowerCase() === "opal villa"
             return days.map((date, index) => {
             const isCurrentMonth = date.getMonth() === month
             const isToday = date.toDateString() === todayStr
-            const isPast = date < today && !isToday
+            const dateStr = formatDateToYYYYMMDD(date)
+            const isPast = dateStr < minCheckIn
             const blockInfo = getDateBlockInfo(date)
             const isBlocked = blockInfo.isBlocked
             const blockType = blockInfo.type
-            const dateStr = formatDateToYYYYMMDD(date)
             const isCheckIn = tempCheckIn === dateStr
             const isCheckOut = tempCheckOut === dateStr
             const isInRange = tempCheckIn && tempCheckOut && dateStr >= tempCheckIn && dateStr <= tempCheckOut

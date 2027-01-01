@@ -17,7 +17,7 @@ import {
 } from "lucide-react"
 import { toast } from "../../utils/toast"
 import { fetchQuoteCached } from "../../utils/apiClient"
-import { daysBetween, eachDay, isWeekendDay, parseDay } from "../../utils/date"
+import { daysBetween, eachDay, isWeekendDay, minCheckInYMD, parseDay } from "../../utils/date"
 import { fetchVillaOffers, lowestOfferAmountForDate } from "../../utils/offersApi"
 import { useServerRecovery } from "../../context/ServerStatusContext"
 
@@ -417,10 +417,11 @@ export default function MobileBookingForm({
     const list = []
     for (let i = 0; i < startOffset; i += 1) list.push(null)
     const pickingCheckout = Boolean(checkInDate && !checkOutDate)
+    const minCheckIn = minCheckInYMD()
     for (let day = 1; day <= daysInMonth; day += 1) {
       const d = new Date(viewYear, viewMonth, day)
       const ymd = toYMD(d)
-      const isPast = d < today
+      const isPast = ymd < minCheckIn
       const blockInfo = getBlockInfo(ymd)
       const isBlocked = blockInfo.isBlocked
       const isMidweekBlocked =

@@ -531,7 +531,7 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
         </h2>
         <button
           type="button"
-          onClick={() => navigate("/")}
+          onClick={() => navigate("/all-villas")}
           className="text-[12.5px] font-semibold text-[#A67C16]"
         >
           See all
@@ -966,6 +966,7 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                         reelVideoRefs.current[idx] = el;
                       }}
                       src={item.videoUrl}
+                      autoPlay={isActive}
                       loop
                       playsInline
                       preload={Math.abs(idx - activeReelIndex) <= 1 ? "auto" : "none"}

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
+import { minCheckInYMD } from "../utils/date";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTH_NAMES = [
@@ -92,10 +93,11 @@ export default function MobileCalendarDrawer({
     for (let i = 0; i < startOffset; i += 1) {
       list.push(null);
     }
+    const minCheckIn = minCheckInYMD();
     for (let day = 1; day <= daysInMonth; day += 1) {
       const d = new Date(viewYear, viewMonth, day);
       const ymd = toYMD(d);
-      const isPast = d < today;
+      const isPast = ymd < minCheckIn;
       const isBlocked = blockedSet.has(ymd);
       const price = typeof priceForDate === "function" ? priceForDate(ymd, d) : 0;
       list.push({

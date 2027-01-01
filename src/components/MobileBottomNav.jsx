@@ -16,7 +16,7 @@ export default function MobileBottomNav({ activeTab }) {
     activeTab ||
     (pathname === "/home"
       ? "home"
-      : pathname === "/"
+      : pathname === "/" || pathname === "/all-villas"
       ? "explore"
       : pathname.startsWith("/my-bookings") || pathname.startsWith("/booking")
       ? "bookings"
@@ -35,14 +35,18 @@ export default function MobileBottomNav({ activeTab }) {
       id: "explore",
       label: "Villas",
       icon: Compass,
-      onClick: () => navigate("/"),
+      onClick: () => navigate("/all-villas"),
     },
-    {
-      id: "bookings",
-      label: "Bookings",
-      icon: CalendarDays,
-      onClick: () => navigate("/my-bookings"),
-    },
+    ...(isAuthenticated
+      ? [
+          {
+            id: "bookings",
+            label: "Bookings",
+            icon: CalendarDays,
+            onClick: () => navigate("/my-bookings"),
+          },
+        ]
+      : []),
     {
       id: "profile",
       label: "Account",
