@@ -17,7 +17,6 @@ import {
   Play,
   Search,
   Share2,
-  SlidersHorizontal,
   Volume2,
   VolumeX,
   Star,
@@ -70,7 +69,6 @@ export default function MobileHomeView() {
   const [activeCategory, setActiveCategory] = useState("all");
   const [selectedLocation, setSelectedLocation] = useState("All locations");
   const [showLocationSheet, setShowLocationSheet] = useState(false);
-  const [showFilterSheet, setShowFilterSheet] = useState(false);
   const [minGuests, setMinGuests] = useState(0);
   const [sortBy, setSortBy] = useState("recommended");
   const [favIds, setFavIds] = useState(() => new Set());
@@ -551,14 +549,6 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
               <X className="w-4 h-4" />
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => setShowFilterSheet(true)}
-            aria-label="Filter and sort villas"
-            className="p-1.5 rounded-full bg-[#F5F1E8] text-[#4A4336] hover:bg-[#EDE4CE] transition-colors"
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-          </button>
         </label>
       </div>
 
@@ -656,13 +646,13 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
       {!loading && !error && filteredVillas.length > 0 && (
         <>
           {/* Curated with care cards (screenshot design) */}
-          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory px-5 pb-7 no-scrollbar">
+          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pl-5 pr-[17vw] pb-7 no-scrollbar">
             {filteredVillas.map((villa) => {
               const isFav = favIds.has(villa._normId);
               return (
                 <div
                   key={villa._normId}
-                  className="relative w-[78vw] max-w-[300px] shrink-0 snap-start pb-3"
+                  className="relative w-[66vw] max-w-[290px] shrink-0 snap-center pb-3"
                 >
                   <div
                     role="button"
@@ -674,7 +664,7 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                         openVilla(villa);
                       }
                     }}
-                    className="relative h-[330px] rounded-[28px] overflow-hidden luxor-glass-strong cursor-pointer active:scale-[0.985] transition-transform"
+                    className="relative h-[265px] rounded-[28px] overflow-hidden luxor-glass-strong cursor-pointer active:scale-[0.985] transition-transform"
                   >
                     {villa._cover ? (
                       <img
@@ -822,10 +812,6 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                     preload="metadata"
                     className="absolute inset-0 w-full h-full object-cover pointer-events-none"
                   />
-                  {/* Subtle top-right District-style trending badge */}
-                  <span className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/45 backdrop-blur-md border border-white/25 flex items-center justify-center">
-                    <Flame className="w-4 h-4 text-[#F5DE93]" />
-                  </span>
                   {/* Bottom scrim + details */}
                   <div className="absolute inset-x-0 bottom-0 pt-16 pb-3.5 px-3.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent text-white">
                     <p className="text-[15px] font-bold leading-tight truncate">
@@ -1041,14 +1027,34 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                     )}
                     {isActive && (
                       <div
-                        className="absolute inset-x-0 bottom-0 z-20 px-4 pb-3 pt-6 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
+                        className="absolute inset-x-0 bottom-0 z-20 px-4 pb-3 pt-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex items-center justify-between text-[11px] font-semibold text-white/90 mb-1.5 pr-12">
-                          <span className="truncate">{item.villa?.name || "Villa tour"}</span>
-                          <span className="tabular-nums text-[#F5DE93] shrink-0 ml-2">
-                            {formatReelTime(reelTime.current)} / {formatReelTime(reelTime.duration)}
-                          </span>
+                        <div className="flex items-end justify-between gap-3 mb-2">
+                          <div className="min-w-0">
+                            <p className="text-[19px] font-bold text-white leading-tight truncate">
+                              {item.villa?.name || "Luxury Villa"}
+                            </p>
+                            <p className="text-[12.5px] font-semibold text-[#F5DE93] mt-0.5 tabular-nums">
+                              {formatINR(item.villa?._displayPrice)} <span className="text-white/75 font-normal">/ night</span>
+                              <span className="text-white/60 font-normal ml-2">
+                                {formatReelTime(reelTime.current)} / {formatReelTime(reelTime.duration)}
+                              </span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = item.villa;
+                              setActiveReel(null);
+                              setReelFullscreen(false);
+                              if (target) openVilla(target);
+                            }}
+                            className="shrink-0 inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#B88A1E] text-white text-[12px] font-bold shadow-[0_6px_18px_rgba(212,175,55,0.35)] active:scale-95 transition-transform"
+                          >
+                            <span>View Pricing</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                         <div
                           ref={reelBarRef}
@@ -1143,7 +1149,7 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                 });
               }}
               className={`fixed z-[131] w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all ${
-                reelFullscreen ? "bottom-16 right-4" : "bottom-16 right-8"
+                reelFullscreen ? "bottom-24 right-4" : "bottom-24 right-8"
               }`}
             >
               {reelMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
@@ -1151,108 +1157,6 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
           </div>,
           document.body
         )}
-
-      {/* Filter Bottom Sheet */}
-      {showFilterSheet && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 flex items-end"
-          onClick={() => setShowFilterSheet(false)}
-        >
-          <div
-            className="w-full bg-white rounded-t-[28px] p-5 pb-8"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-5">
-              <h3 className="text-[17px] font-bold text-[#1A1A1A]">Filter &amp; sort</h3>
-              <button
-                type="button"
-                onClick={() => setShowFilterSheet(false)}
-                aria-label="Close filters"
-                className="p-1.5 rounded-full bg-[#FAF8F5]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="mb-5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#7A746A] mb-2">
-                Sort by
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  { id: "recommended", label: "Recommended" },
-                  { id: "rating", label: "Top rated" },
-                  { id: "price_asc", label: "Price: Low–High" },
-                  { id: "price_desc", label: "Price: High–Low" },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setSortBy(opt.id)}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-semibold border ${
-                      sortBy === opt.id
-                        ? "bg-[#1A1A1A] text-white border-[#1A1A1A]"
-                        : "bg-[#FAF8F5] text-[#1A1A1A] border-[#ECE6DA]"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mb-6">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#7A746A] mb-2">
-                Minimum guests
-              </p>
-              <div className="flex items-center justify-between bg-[#FAF8F5] border border-[#ECE6DA] rounded-2xl px-4 py-3">
-                <span className="text-sm font-medium text-[#1A1A1A]">
-                  {minGuests === 0 ? "Any" : `${minGuests}+ guests`}
-                </span>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setMinGuests((g) => Math.max(0, g - 2))}
-                    className="w-8 h-8 rounded-full bg-white border border-[#ECE6DA] text-lg leading-none flex items-center justify-center"
-                  >
-                    −
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMinGuests((g) => Math.min(20, g + 2))}
-                    className="w-8 h-8 rounded-full bg-[#B88A1E] text-white text-lg leading-none flex items-center justify-center"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMinGuests(0);
-                  setSortBy("recommended");
-                  setSelectedLocation("All locations");
-                  setActiveCategory("all");
-                  setShowSavedOnly(false);
-                }}
-                className="flex-1 py-3 rounded-full border border-[#ECE6DA] text-sm font-semibold text-[#1A1A1A]"
-              >
-                Clear
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowFilterSheet(false)}
-                className="flex-[1.6] py-3 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#A67C16] text-white text-sm font-semibold shadow-sm"
-              >
-                Show {filteredVillas.length} stay{filteredVillas.length === 1 ? "" : "s"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Shared Floating Bottom Navigation Bar */}
       <MobileBottomNav activeTab="home" />
