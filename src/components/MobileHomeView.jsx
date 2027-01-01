@@ -750,22 +750,16 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                   }}
                   className="relative w-[58vw] max-w-[230px] h-[310px] rounded-[24px] overflow-hidden shrink-0 snap-start bg-[#1A1A1A] border border-white/40 shadow-[0_12px_28px_rgba(26,26,26,0.16)] text-left active:scale-[0.98] transition-transform"
                 >
-                  <img
-                    src={v._cover || "/placeholder.svg"}
-                    alt={v.name || "Luxury Villa"}
-                    loading="lazy"
+                  <video
+                    src={item.videoUrl}
+                    poster={v._cover || "/placeholder.svg"}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    preload="metadata"
                     className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-                    onError={(e) => {
-                      if (e.currentTarget.dataset.fbk) return;
-                      e.currentTarget.dataset.fbk = "1";
-                      e.currentTarget.src = "/placeholder.svg";
-                    }}
                   />
-                  <span className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <span className="w-11 h-11 rounded-full bg-black/50 border border-white/30 flex items-center justify-center">
-                      <Play className="w-5 h-5 text-white fill-white ml-0.5" />
-                    </span>
-                  </span>
                   {/* Subtle top-right District-style trending badge */}
                   <span className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/45 backdrop-blur-md border border-white/25 flex items-center justify-center">
                     <Flame className="w-4 h-4 text-[#F5DE93]" />
