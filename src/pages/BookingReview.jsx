@@ -454,6 +454,7 @@ export default function BookingReview() {
             setSlotTaken(false)
             setSlotTakenReason("taken")
             setHoldConfirmed(true)
+            setPricingUnavailable(false)
             // Anchor to the SERVER lock expiry (source of truth). The backend
             // returns the existing lock unchanged on refresh within the
             // window, so the countdown continues seamlessly; after expiry we
@@ -880,7 +881,7 @@ export default function BookingReview() {
     return () => {
       cancelled = true
     }
-  }, [quoteVillaId, quoteCheckIn, quoteCheckOut, quotePackage, quoteHorizon, quoteRetry])
+  }, [quoteVillaId, quoteCheckIn, quoteCheckOut, quotePackage, quoteHorizon, quoteRetry, authToken])
 
   // Server back after an outage: retry the price quote / slot hold
   // automatically instead of leaving the guest on an offline error panel.

@@ -13,6 +13,7 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
+  Pause,
   Play,
   Search,
   Share2,
@@ -81,8 +82,13 @@ export default function MobileHomeView() {
   const [activeReelIndex, setActiveReelIndex] = useState(0);
   const [reelFullscreen, setReelFullscreen] = useState(false);
   const [reelMuted, setReelMuted] = useState(false);
+  const [reelPaused, setReelPaused] = useState(false);
+  const [reelProgress, setReelProgress] = useState(0);
+  const [reelTime, setReelTime] = useState({ current: 0, duration: 0 });
+  const [reelScrubbing, setReelScrubbing] = useState(false);
   const reelScrollerRef = useRef(null);
   const reelVideoRefs = useRef([]);
+  const reelBarRef = useRef(null);
   const reqSeqRef = useRef(0);
 
   // Snap horizontal reel scroller to the selected video on open or fullscreen toggle
@@ -99,6 +105,9 @@ export default function MobileHomeView() {
 
   // Play only the active reel video and pause all off-screen slides so audio never overlaps
   useEffect(() => {
+    setReelPaused(false);
+    setReelProgress(0);
+    setReelTime({ current: 0, duration: 0 });
     if (!activeReel) {
       reelVideoRefs.current.forEach((v) => {
         if (v) v.pause();
@@ -115,7 +124,60 @@ export default function MobileHomeView() {
         v.muted = true;
       }
     });
-  }, [activeReel, activeReelIndex, reelMuted]);
+  }, [activeReel, activeReelIndex]);
+
+  useEffect(() => {
+    const activeEl = reelVideoRefs.current[activeReelIndex];
+    if (activeEl) {
+      activeEl.muted = reelMuted;
+    }
+  }, [reelMuted, activeReelIndex]);
+
+  // Smooth 60fps golden progress bar tracking for the active reel
+  useEffect(() => {
+    if (!activeReel || reelPaused || reelScrubbing) return;
+    let rafId = 0;
+    const tick = () => {
+      const v = reelVideoRefs.current[activeReelIndex];
+      if (v && Number.isFinite(v.duration) && v.duration > 0) {
+        setReelProgress((v.currentTime / v.duration) * 100);
+        setReelTime({ current: v.currentTime, duration: v.duration });
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [activeReel, activeReelIndex, reelPaused, reelScrubbing]);
+
+  const toggleActiveReelPlay = () => {
+    const v = reelVideoRefs.current[activeReelIndex];
+    if (!v) return;
+    if (v.paused) {
+      v.play().catch(() => {});
+      setReelPaused(false);
+    } else {
+      v.pause();
+      setReelPaused(true);
+    }
+  };
+
+  const seekActiveReelByClientX = (clientX) => {
+    const bar = reelBarRef.current;
+    const v = reelVideoRefs.current[activeReelIndex];
+    if (!bar || !v || !Number.isFinite(v.duration) || v.duration <= 0) return;
+    const rect = bar.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(rect.width, 1)));
+    v.currentTime = ratio * v.duration;
+    setReelProgress(ratio * 100);
+    setReelTime({ current: v.currentTime, duration: v.duration });
+  };
+
+  const formatReelTime = (secs) => {
+    const s = Math.max(0, Math.floor(Number(secs) || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${String(rem).padStart(2, "0")}`;
+  };
 
 const sameListSignature = (prev, next, getKey) => {
   if (prev === next) return true;
@@ -945,6 +1007,8 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                             behavior: "smooth",
                           });
                         }
+                      } else if (isActive) {
+                        toggleActiveReelPlay();
                       }
                     }}
                     className={`relative shrink-0 snap-center snap-always bg-black overflow-hidden transition-all duration-300 ease-out ${
@@ -968,6 +1032,66 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                       poster={item.villa?._cover || undefined}
                       className="w-full h-full object-cover"
                     />
+                    {isActive && reelPaused && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
+                        <div className="w-16 h-16 rounded-full bg-black/60 border border-[#F5DE93]/50 flex items-center justify-center shadow-xl">
+                          <Play className="w-7 h-7 text-[#F5DE93] fill-[#F5DE93] ml-1" />
+                        </div>
+                      </div>
+                    )}
+                    {isActive && (
+                      <div
+                        className="absolute inset-x-0 bottom-0 z-20 px-4 pb-3 pt-6 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-white/90 mb-1.5 pr-12">
+                          <span className="truncate">{item.villa?.name || "Villa tour"}</span>
+                          <span className="tabular-nums text-[#F5DE93] shrink-0 ml-2">
+                            {formatReelTime(reelTime.current)} / {formatReelTime(reelTime.duration)}
+                          </span>
+                        </div>
+                        <div
+                          ref={reelBarRef}
+                          role="slider"
+                          aria-label="Seek video"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.round(reelProgress)}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            e.currentTarget.setPointerCapture?.(e.pointerId);
+                            setReelScrubbing(true);
+                            seekActiveReelByClientX(e.clientX);
+                          }}
+                          onPointerMove={(e) => {
+                            if (!reelScrubbing) return;
+                            e.stopPropagation();
+                            seekActiveReelByClientX(e.clientX);
+                          }}
+                          onPointerUp={(e) => {
+                            if (!reelScrubbing) return;
+                            e.stopPropagation();
+                            seekActiveReelByClientX(e.clientX);
+                            setReelScrubbing(false);
+                          }}
+                          onPointerCancel={() => setReelScrubbing(false)}
+                          className="relative py-2 cursor-pointer touch-none"
+                        >
+                          <div className={`w-full rounded-full bg-white/25 overflow-hidden transition-all ${reelScrubbing ? "h-2" : "h-1"}`}>
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F5DE93] to-[#D4AF37]"
+                              style={{ width: `${Math.min(100, Math.max(0, reelProgress))}%` }}
+                            />
+                          </div>
+                          <div
+                            className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-[#F5DE93] shadow-[0_0_8px_rgba(212,175,55,0.8)] transition-transform ${
+                              reelScrubbing ? "w-3.5 h-3.5 scale-110" : "w-2.5 h-2.5"
+                            }`}
+                            style={{ left: `${Math.min(100, Math.max(0, reelProgress))}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1019,7 +1143,7 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
                 });
               }}
               className={`fixed z-[131] w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all ${
-                reelFullscreen ? "bottom-6 right-5" : "bottom-8 right-8"
+                reelFullscreen ? "bottom-16 right-4" : "bottom-16 right-8"
               }`}
             >
               {reelMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}

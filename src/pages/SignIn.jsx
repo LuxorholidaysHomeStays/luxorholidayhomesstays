@@ -58,7 +58,26 @@ const SignIn = () => {
   const location = useLocation();
   const [searchParams] = useSearchParams();
 
-  const otpInputRefs = useRef([]);
+  const mobileOtpRefs = useRef([]);
+  const desktopOtpRefs = useRef([]);
+  const focusOtpInput = (idx) => {
+    const mobileEl = mobileOtpRefs.current[idx];
+    const desktopEl = desktopOtpRefs.current[idx];
+    if (mobileEl && mobileEl.offsetParent !== null) {
+      mobileEl.focus();
+      return;
+    }
+    if (desktopEl && desktopEl.offsetParent !== null) {
+      desktopEl.focus();
+      return;
+    }
+    (mobileEl || desktopEl)?.focus();
+  };
+  const activeOtpIndex = () => {
+    const mIdx = mobileOtpRefs.current.findIndex((el) => el === document.activeElement);
+    if (mIdx >= 0) return mIdx;
+    return desktopOtpRefs.current.findIndex((el) => el === document.activeElement);
+  };
   // Guards against a second submit slipping through before React re-renders
   // the button as disabled (double Enter / double click on a slow network).
   const sendInFlight = useRef(false);
@@ -109,7 +128,7 @@ const SignIn = () => {
   // user was typing in has just been unmounted, so focus used to fall to body.
   useEffect(() => {
     if (step !== 2) return;
-    const id = window.setTimeout(() => otpInputRefs.current[0]?.focus(), 0);
+    const id = window.setTimeout(() => focusOtpInput(0), 0);
     return () => window.clearTimeout(id);
   }, [step]);
 
@@ -190,7 +209,7 @@ const SignIn = () => {
     }
     setOtp(next);
     if (error) setError('');
-    otpInputRefs.current[Math.min(cursor, 5)]?.focus();
+    focusOtpInput(Math.min(cursor, 5));
   };
 
   const handleOtpChange = (index, value) => {
@@ -213,18 +232,18 @@ const SignIn = () => {
     setOtp(newOtp);
     if (error) setError('');
 
-    if (digit && index < 5) otpInputRefs.current[index + 1]?.focus();
+    if (digit && index < 5) focusOtpInput(index + 1);
   };
 
   const handleOtpKeyDown = (index, e) => {
     if (e.key === 'Backspace' && !otp[index] && index > 0) {
-      otpInputRefs.current[index - 1]?.focus();
+      focusOtpInput(index - 1);
     } else if (e.key === 'ArrowLeft' && index > 0) {
       e.preventDefault();
-      otpInputRefs.current[index - 1]?.focus();
+      focusOtpInput(index - 1);
     } else if (e.key === 'ArrowRight' && index < 5) {
       e.preventDefault();
-      otpInputRefs.current[index + 1]?.focus();
+      focusOtpInput(index + 1);
     }
   };
 
@@ -233,7 +252,7 @@ const SignIn = () => {
     const pasted = e.clipboardData?.getData('text') || '';
     if (!/\d/.test(pasted)) return;
     // Find the box the paste started in so a partial code can be completed.
-    const index = otpInputRefs.current.findIndex((el) => el === document.activeElement);
+    const index = activeOtpIndex();
     applyDigits(index >= 0 ? index : 0, pasted);
   };
 
@@ -265,7 +284,7 @@ const SignIn = () => {
     } else {
       setError(res.message || 'That code is not valid or has expired. Please try again.');
       setOtp(['', '', '', '', '', '']);
-      otpInputRefs.current[0]?.focus();
+      focusOtpInput(0);
       if (res.retryAfterSeconds > 0) setResendCooldown(res.retryAfterSeconds);
     }
   };
@@ -390,7 +409,7 @@ const SignIn = () => {
                   {otp.map((digit, idx) => (
                     <input
                       key={`m-otp-${idx}`}
-                      ref={(el) => { otpInputRefs.current[idx] = el; }}
+                      ref={(el) => { mobileOtpRefs.current[idx] = el; }}
                       type="text"
                       inputMode="numeric"
                       pattern="[0-9]*"
@@ -565,7 +584,7 @@ const SignIn = () => {
                       {otp.map((digit, idx) => (
                         <input
                           key={idx}
-                          ref={(el) => (otpInputRefs.current[idx] = el)}
+                          ref={(el) => (desktopOtpRefs.current[idx] = el)}
                           type="text"
                           inputMode="numeric"
                           pattern="[0-9]*"

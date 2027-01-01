@@ -312,12 +312,14 @@ export function invalidateQuoteCache() {
 }
 
 export function fetchQuoteCached(payload, force = false) {
+  const token = getToken();
   const key = JSON.stringify({
     villaId: String(payload?.villaId || ''),
     checkIn: String(payload?.checkIn || ''),
     checkOut: String(payload?.checkOut || ''),
     package: String(payload?.package || ''),
     includeHorizonSuite: Boolean(payload?.includeHorizonSuite),
+    hasAuth: Boolean(token),
   });
   const entry = quoteCache.get(key);
   if (!force && entry && Date.now() - entry.at < QUOTE_CACHE_TTL_MS) {
@@ -325,7 +327,7 @@ export function fetchQuoteCached(payload, force = false) {
   }
   const promise = api('/api/quote', {
     method: 'POST',
-    auth: false,
+    auth: Boolean(token),
     body: payload,
   }).finally(() => {
     if (quoteCache.get(key)?.promise === promise) quoteCache.delete(key);

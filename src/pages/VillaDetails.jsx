@@ -201,6 +201,20 @@ export default function VillaDetails() {
 
   // Fetch blocked dates for the villa
   const blockedErrorToastedRef = useRef(false)
+  const ownLockRef = useRef(null)
+  const toYMDIST = (val) => {
+    const s = String(val || "").trim()
+    if (!s) return ""
+    if (!s.includes("T")) return s.slice(0, 10)
+    const dt = new Date(s)
+    if (Number.isNaN(dt.getTime())) return s.slice(0, 10)
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(dt)
+  }
   const fetchBlockedDates = async (villaId, force = false) => {
     // Dedupe: several effects call this for the same villa on mount; one
     // in-flight/recent fetch within 10s is enough unless `force` is set.
@@ -210,13 +224,27 @@ export default function VillaDetails() {
     blockedFetchRef.current = { villaId, at: now }
     try {
       requireApiBaseUrl()
-      
-      const response = await fetch(`${API_BASE_URL}/api/bookings/blocked-dates/${villaId}`)
+      const token = localStorage.getItem("authToken")
+      const response = await fetch(`${API_BASE_URL}/api/bookings/blocked-dates/${villaId}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        cache: "no-store",
+      })
       if (response.ok) {
         const data = await response.json()
         blockedErrorToastedRef.current = false
         setBlockedDatesError(false)
-        const nextBlocked = data.blockedDates || [];
+        const rawBlocked = data.blockedDates || []
+        const ownLocks = rawBlocked.filter((item) => item && item.isOwnLock)
+        const nextBlocked = rawBlocked.filter((item) => !item || !item.isOwnLock)
+        ownLockRef.current = ownLocks[0] || null
+        if (ownLockRef.current && !checkInDate && !checkOutDate) {
+          const ci = toYMDIST(ownLockRef.current.checkIn)
+          const co = toYMDIST(ownLockRef.current.checkOut)
+          if (ci && co) {
+            setCheckInDate(ci)
+            setCheckOutDate(co)
+          }
+        }
         villaBlockedSwrCache.set(String(villaId), nextBlocked);
         setBlockedDates(nextBlocked)
       } else {
@@ -242,6 +270,21 @@ export default function VillaDetails() {
   const handleDateChange = (checkIn, checkOut) => {
     setCheckInDate(checkIn)
     setCheckOutDate(checkOut)
+    const activeOwn = ownLockRef.current
+    if (activeOwn?.bookingId) {
+      const ownCi = toYMDIST(activeOwn.checkIn)
+      const ownCo = toYMDIST(activeOwn.checkOut)
+      if (checkIn !== ownCi || checkOut !== ownCo) {
+        const token = localStorage.getItem("authToken")
+        ownLockRef.current = null
+        if (token) {
+          fetch(`${API_BASE_URL}/api/booking-locks/${activeOwn.bookingId}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => {})
+        }
+      }
+    }
   }
 
 
