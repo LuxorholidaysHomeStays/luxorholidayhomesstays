@@ -610,7 +610,7 @@ export default function VillaDetails() {
       {showBookingModal && (
         <div role="dialog" aria-modal="true" aria-label="Booking form" className="fixed inset-0 z-[100] flex items-end md:items-center justify-center p-0 md:p-4">
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/55"
             onClick={() => setShowBookingModal(false)}
           ></div>
           <div className="relative z-10 w-full md:max-w-xl max-h-[78dvh] md:max-h-[92vh] overflow-hidden md:overflow-y-auto bg-white rounded-t-[28px] md:rounded-2xl shadow-2xl p-0 animate-sheet-up md:animate-none">

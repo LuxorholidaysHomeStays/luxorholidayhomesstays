@@ -175,7 +175,7 @@ export default function MobileCalendarDrawer({
 
   return (
     <div
-      className="md:hidden fixed inset-0 z-[110] bg-black/45 backdrop-blur-[2px] flex items-end justify-center"
+      className="md:hidden fixed inset-0 z-[110] bg-black/50 flex items-end justify-center"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -353,7 +353,7 @@ export default function MobileCalendarDrawer({
         </div>
 
         {/* Sticky footer */}
-        <div className="px-5 py-3.5 bg-white/90 backdrop-blur-xl border-t border-[#EDE6D8] flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 bg-white border-t border-[#EDE6D8] flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={handleClear}

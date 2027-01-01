@@ -331,21 +331,13 @@ const offerSig = (o) => `${o?.id || o?._id || ""}:${o?.updatedAt || o?.updated_a
 
   // Event/celebration categories with horizontal scroll cards
   const eventCategories = useMemo(() => {
-    if (!enrichedVillas.length) return [];
-    const pick = (needle, fallbackIdx, imgOffset) => {
-      const v =
-        enrichedVillas.find((x) => (x.name || "").toLowerCase().includes(needle)) ||
-        enrichedVillas[fallbackIdx % enrichedVillas.length];
-      const imgs = Array.isArray(v?.images) ? v.images.filter(Boolean) : [];
-      return imgs.length ? imgs[imgOffset % imgs.length] : v?._cover || "";
-    };
     return [
-      { title: "Wedding Celebrations", image: pick("hermes", 0, 4) },
-      { title: "Receptions", image: pick("amrith", 1, 2) },
-      { title: "Birthday Events", image: pick("east coast", 2, 3) },
-      { title: "Friends Meetup", image: pick("opal", 3, 1) },
-    ].filter((item) => item.image);
-  }, [enrichedVillas]);
+      { title: "Wedding Celebrations", image: "/celebrations/wedding.jpg" },
+      { title: "Receptions", image: "/celebrations/reception.jpg" },
+      { title: "Birthday Events", image: "/celebrations/birthday.jpg" },
+      { title: "Friends Meetup", image: "/celebrations/friends.jpg" },
+    ];
+  }, []);
 
   const listPropertyImage = eventCategories[0]?.image || enrichedVillas[0]?._cover || "";
 

@@ -97,6 +97,22 @@ const OPAL_PACKAGES = [
   },
 ]
 
+const IST_YMD_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+})
+
+const entryToYMD = (val) => {
+  const s = String(val || "").trim()
+  if (!s) return ""
+  if (!s.includes("T")) return s.slice(0, 10)
+  const dt = new Date(s)
+  if (Number.isNaN(dt.getTime())) return s.slice(0, 10)
+  return IST_YMD_FORMATTER.format(dt)
+}
+
 /**
  * Mobile-only booking bottom sheet for the Luxor gold/cream theme.
  * Flow: Step 1 — pick dates (and Opal package, when applicable);
@@ -335,42 +351,43 @@ export default function MobileBookingForm({
     return () => clearTimeout(timer)
   }, [blockedDates, nowTick])
 
-  const entryToYMD = (val) => {
-    const s = String(val || "").trim()
-    if (!s) return ""
-    if (!s.includes("T")) return s.slice(0, 10)
-    const dt = new Date(s)
-    if (Number.isNaN(dt.getTime())) return s.slice(0, 10)
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(dt)
-  }
+  const normalizedBlocks = useMemo(() => {
+    return activeBlockedEntries
+      .map((entry) => {
+        if (typeof entry === "string") {
+          const d = entryToYMD(entry)
+          return d ? { ci: d, co: d, single: true, type: "booking" } : null
+        }
+        if (entry && typeof entry === "object") {
+          const ci = entryToYMD(entry.checkIn || entry.startDate)
+          const co = entryToYMD(entry.checkOut || entry.endDate)
+          if (ci && co) return { ci, co, single: false, type: entry.type || "booking" }
+          if (ci) return { ci, co: ci, single: true, type: entry.type || "booking" }
+        }
+        return null
+      })
+      .filter(Boolean)
+  }, [activeBlockedEntries])
 
   const getBlockInfo = (ymd) => {
-    for (const entry of activeBlockedEntries) {
-      if (typeof entry === "string") {
-        if (entryToYMD(entry) === ymd) return { isBlocked: true, type: "booking" }
-      } else if (entry && typeof entry === "object") {
-        const ci = entryToYMD(entry.checkIn || entry.startDate)
-        const co = entryToYMD(entry.checkOut || entry.endDate)
-        if (ci && co) {
-          if (ymd >= ci && ymd < co) return { isBlocked: true, type: entry.type || "booking" }
-        } else if (ci && ymd === ci) {
-          return { isBlocked: true, type: entry.type || "booking" }
-        }
+    for (const b of normalizedBlocks) {
+      if (b.single ? ymd === b.ci : ymd >= b.ci && ymd < b.co) {
+        return { isBlocked: true, type: b.type }
       }
     }
     return { isBlocked: false, type: null }
   }
 
-  const isDateBlocked = (ymd) => getBlockInfo(ymd).isBlocked
-
   const doesRangeOverlapBlocked = (startYmd, endYmd) => {
     if (!startYmd || !endYmd) return false
-    return eachDay(startYmd, endYmd).some((d) => isDateBlocked(toYMD(d)))
+    for (const b of normalizedBlocks) {
+      if (b.single) {
+        if (b.ci >= startYmd && b.ci < endYmd) return true
+      } else if (startYmd < b.co && b.ci < endYmd) {
+        return true
+      }
+    }
+    return false
   }
 
   const hasInvalidMidweekNights = (startYmd, endYmd) => {
@@ -432,7 +449,7 @@ export default function MobileBookingForm({
     }
     return list
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewYear, viewMonth, today, activeBlockedEntries, villaOffers, selectedPackage, includeHorizonSuite, isOpal, weekdayPrice, weekendPrice, checkInDate, checkOutDate])
+  }, [viewYear, viewMonth, today, normalizedBlocks, villaOffers, selectedPackage, includeHorizonSuite, isOpal, weekdayPrice, weekendPrice, checkInDate, checkOutDate])
 
   const canGoPrev =
     viewYear > today.getFullYear() ||
@@ -667,7 +684,7 @@ export default function MobileBookingForm({
       style={{ fontFamily: "'Outfit', sans-serif" }}
     >
       {/* Drag handle + header */}
-      <div className="shrink-0 px-4 pt-2 pb-2.5 bg-[#FAF8F5]/95 backdrop-blur-xl border-b border-[#EDE6D8]">
+      <div className="shrink-0 px-4 pt-2 pb-2.5 bg-[#FAF8F5] border-b border-[#EDE6D8]">
         <div className="flex justify-center pb-2">
           <span className="w-10 h-1 rounded-full bg-[#D8D0C0]" />
         </div>
@@ -1277,7 +1294,7 @@ export default function MobileBookingForm({
       </div>
 
       {/* Sticky footer */}
-      <div className="shrink-0 bg-white/95 backdrop-blur-xl border-t border-[#EDE6D8] px-4 py-2.5">
+      <div className="shrink-0 bg-white border-t border-[#EDE6D8] px-4 py-2.5">
         {step === 1 ? (
           <div className="space-y-2">
             {checkInDate && checkOutDate && totalNights > 0 && (
